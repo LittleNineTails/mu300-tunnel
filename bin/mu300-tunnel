@@ -429,6 +429,11 @@ cmd_sync() {
             FORWARDS=$_specs
         fi
         save_conf
+        # a running tunnel keeps its old -R arguments: restart it so the new port list takes effect
+        if svc_active; then
+            svc_stop
+            svc_start
+        fi
         say "已同步：$_u@$_h:${_p:-22}；端口 $(printf '%s ' $FORWARDS)"
     else
         printf '%s\n' "$_resp"
