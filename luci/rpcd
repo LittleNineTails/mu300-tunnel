@@ -62,7 +62,15 @@ case "$1" in
                 json_get_var _srv server
                 json_get_var _port port
                 json_get_var _usr user
-                json_get_var _fwd forwards
+                # the page sends forwards as an array of "REMOTE:LOCAL[:NAME]"; a string still works (old page, CLI)
+                _fwd=
+                if command -v json_get_values >/dev/null 2>&1; then
+                    json_get_type _ft forwards 2>/dev/null || _ft=
+                    if [ "$_ft" = array ]; then
+                        json_get_values _fwd forwards 2>/dev/null || _fwd=
+                    fi
+                fi
+                [ -n "$_fwd" ] || json_get_var _fwd forwards
                 set -- set --server "$_srv"
                 [ -n "$_port" ] && set -- "$@" --port "$_port"
                 [ -n "$_usr" ] && set -- "$@" --user "$_usr"
