@@ -91,6 +91,43 @@ assert d["enabled"] == 1 and d["identity_exists"] == 1
 ' "$STATUS_JSON" || fail "json output: $STATUS_JSON"
 ok "json gives the page its state"
 
+# ---- the LuCI backend, called the way rpcd calls it: "<plugin> call METHOD", arguments on stdin --------------------
+RPCD=$TOP/luci/rpcd
+[ -f "$RPCD" ] || fail "luci/rpcd is missing"
+mkdir -p "$tmp/fakebin2"
+cat > "$tmp/fakebin2/fake-tunnel" <<'EOF'
+#!/bin/sh
+case "$1" in
+    json) echo '{"enabled":1,"server":"203.0.113.10","port":22,"user":"tunnel","identity":"/x","identity_exists":1,"forwards":["13080:3080:dsh"],"service":"active","pubkey":"ssh-ed25519 AAAA"}'; exit 0 ;;
+    on|off|restart|keygen) exit 0 ;;
+    *) echo '{}'; exit 0 ;;
+esac
+EOF
+chmod 755 "$tmp/fakebin2/fake-tunnel"
+
+LIST=$(sh "$RPCD" list)
+python3 -c '
+import json, sys
+d = json.loads(sys.argv[1])
+for m in ("status", "log", "set", "on", "off", "restart", "test", "keygen"):
+    assert m in d, (m, d)
+' "$LIST" || fail "rpcd list: $LIST"
+ok "rpcd lists its methods"
+
+# the method is the plugin's second argument and the arguments come on stdin (rpcd's calling convention, the same one
+# the firmware's own /usr/libexec/rpcd/* use); reading it from stdin instead made every call return {}
+ST=$(printf '{}' | MU300_TUNNEL_BIN=$tmp/fakebin2/fake-tunnel sh "$RPCD" call status)
+case $ST in
+    *'"service":"active"'*) ;;
+    *) fail "status through rpcd: $ST" ;;
+esac
+ok "rpcd call status reaches the command and returns its JSON"
+
+if printf '{}' | MU300_TUNNEL_BIN=/bin/false sh "$RPCD" call on | grep -q '"error"'; then :; else
+    fail "a failing action is not reported as an error"
+fi
+ok "a failing action comes back as an error for the page"
+
 sh -n "$TOP/server/install-server.sh" || fail "server/install-server.sh syntax"
 if sh "$X/bin/mu300-tunnel" menu </dev/null >/dev/null 2>&1; then fail "menu ran without a terminal"; fi
 ok "menu refuses to run without a terminal; the server installer parses"

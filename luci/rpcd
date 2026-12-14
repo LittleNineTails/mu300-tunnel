@@ -1,10 +1,26 @@
 #!/bin/sh
 # rpcd backend of the mu300-tunnel LuCI page. It only runs /opt/mu300/bin/mu300-tunnel and returns its JSON, so the
 # page and the command line share one configuration and one service.
+#
+# rpcd calls a plugin as "<plugin> list" and "<plugin> call METHOD" with the arguments as JSON on stdin, so the method
+# is $2 (the same convention as the firmware's own /usr/libexec/rpcd/* plugins).
 [ -r /usr/share/libubox/jshn.sh ] && . /usr/share/libubox/jshn.sh
 
 TUN=${MU300_TUNNEL_BIN:-/opt/mu300/bin/mu300-tunnel}
 
+# json_out KEY VALUE: one object with a single string, escaped by jshn (newlines, quotes, backslashes)
+json_out() {
+    if command -v json_init >/dev/null 2>&1; then
+        json_init
+        json_add_string "$1" "$2"
+        json_dump
+    else
+        # jshn missing: strip the characters that would break the object
+        printf '{"%s":"%s"}\n' "$1" "$(printf '%s' "$2" | tr -d '\000-\037' | sed 's/\\/\\\\/g; s/"/\\"/g')"
+    fi
+}
+
+# the object's state, straight from `mu300-tunnel json`
 status() {
     if [ -x "$TUN" ]; then
         "$TUN" json 2>/dev/null || echo '{}'
@@ -13,25 +29,33 @@ status() {
     fi
 }
 
+# run one command, then report its state; a failure comes back as {"error": "..."} so the page can show it
+act() {
+    if _out=$("$TUN" "$@" 2>&1); then
+        status
+    else
+        json_out error "$(printf '%s' "$_out" | tail -n 1)"
+    fi
+}
+
 case "$1" in
     list)
         printf '%s\n' '{"status":{},"log":{},"set":{},"on":{},"off":{},"restart":{},"test":{},"keygen":{}}'
         ;;
     call)
-        read -r _method
+        _method=${2:-}
         _args=$(cat)
         case "$_method" in
             status) status ;;
-            on)      "$TUN" on >/dev/null 2>&1; status ;;
-            off)     "$TUN" off >/dev/null 2>&1; status ;;
-            restart) "$TUN" restart >/dev/null 2>&1; status ;;
-            keygen)  "$TUN" keygen --force >/dev/null 2>&1; status ;;
+            on)      act on ;;
+            off)     act off ;;
+            restart) act restart ;;
+            keygen)  act keygen ;;
             test)
                 if "$TUN" test >/dev/null 2>&1; then printf '%s\n' '{"ok":1}'; else printf '%s\n' '{"ok":0}'; fi
                 ;;
             log)
-                _l=$(logread 2>/dev/null | grep -i 'mu300-tunnel' | tail -n 40)
-                printf '{"log":"%s"}\n' "$(printf '%s' "$_l" | sed 's/\\/\\\\/g; s/"/\\"/g' | tr '\n' '\001' | sed 's/\x01/\\n/g')"
+                json_out log "$(logread 2>/dev/null | grep -i 'mu300-tunnel' | tail -n 40)"
                 ;;
             set)
                 [ -n "$_args" ] && { json_load "$_args" 2>/dev/null || true; }
@@ -48,10 +72,10 @@ case "$1" in
                     [ -n "$_f" ] && set -- "$@" --forward "$_f"
                 done
                 IFS=$_ifs
-                if ! _out=$("$TUN" "$@" 2>&1); then
-                    printf '{"error":"%s"}\n' "$(printf '%s' "$_out" | tail -n1 | sed 's/\\/\\\\/g; s/"/\\"/g')"
-                else
+                if _out=$("$TUN" "$@" 2>&1); then
                     status
+                else
+                    json_out error "$(printf '%s' "$_out" | tail -n 1)"
                 fi
                 ;;
             *) echo '{}' ;;
