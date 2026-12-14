@@ -1,29 +1,28 @@
-# The server side
+# 服务端
 
-The device only needs one thing from the server: an SSH account that accepts its key and lets it open the
-`127.0.0.1` ports named in the forwards. Nothing has to be installed on the server.
+设备对服务器的全部要求只有一件事：一个接受它密钥、并允许它打开转发里那几个 `127.0.0.1` 端口的 SSH 账号。
+隧道本身不需要在服务器上安装任何东西。
 
-The quick way, from this repository:
+在本仓库里，最快的方式是：
 
 ```sh
-sudo sh server/install-server.sh --user mu300-tunnel     # then paste the line from `mu300-tunnel show`
+sudo sh server/install-server.sh --user mu300-tunnel     # 然后把 `mu300-tunnel show` 打印的那行粘进去
 ```
 
-It creates the account, adds the `restrict,port-forwarding,permitlisten=...` line, checks sshd and prints the ports.
-The steps it does by hand are below.
+它会建账号、写入 `restrict,port-forwarding,permitlisten=...` 那行、检查 sshd 并打印端口。它手工做的步骤就是下面这些。
 
-## 1. A dedicated account
+## 1. 专用账号
 
 ```sh
 sudo useradd -r -m -d /var/lib/mu300-tunnel -s /usr/sbin/nologin -c 'mu300-tunnel' mu300-tunnel
 sudo install -d -m 700 -o mu300-tunnel -g mu300-tunnel /var/lib/mu300-tunnel/.ssh
 ```
 
-`nologin` + `restrict` means the account can never run a command: it exists only to hold the port forwards.
+`nologin` + `restrict` 表示这个账号永远执行不了命令：它存在的意义只是承载端口转发。
 
-## 2. The `authorized_keys` line
+## 2. `authorized_keys` 那一行
 
-Use the line `mu300-tunnel keygen` printed on the device, e.g. for `--forward 13080:3080 --forward 12222:22`:
+用设备上 `mu300-tunnel keygen` 打印出来的那行，例如 `--forward 13080:3080 --forward 12222:22` 时是：
 
 ```
 restrict,port-forwarding,permitlisten="127.0.0.1:13080",permitlisten="127.0.0.1:12222" ssh-ed25519 AAAA... mu300-tunnel@u30air
@@ -35,22 +34,22 @@ echo 'restrict,port-forwarding,permitlisten="127.0.0.1:13080",permitlisten="127.
   | sudo tee -a /var/lib/mu300-tunnel/.ssh/authorized_keys
 ```
 
-What the options do:
+各个选项的作用：
 
-| option | effect |
+| 选项 | 作用 |
 |---|---|
-| `restrict` | no shell, no pty, no agent/X11 forwarding, no `~/.ssh/rc` |
-| `port-forwarding` | re-enable forwarding after `restrict` |
-| `permitlisten="127.0.0.1:PORT"` | the only `-R` this key may request; add one per forward |
+| `restrict` | 不给 shell、pty、agent/X11 转发，也不读 `~/.ssh/rc` |
+| `port-forwarding` | 在 `restrict` 之后重新允许端口转发 |
+| `permitlisten="127.0.0.1:PORT"` | 这把密钥唯一允许请求的 `-R`；每条转发加一个 |
 
-`sshd`'s defaults are enough (`AllowTcpForwarding yes`, `GatewayPorts no`), so `-R` binds to `127.0.0.1` only.
-Do **not** set `GatewayPorts yes`: the forwards would land on the public interface.
+sshd 的默认值就够了（`AllowTcpForwarding yes`、`GatewayPorts no`），所以 `-R` 只会绑到 `127.0.0.1`。
+**不要**设 `GatewayPorts yes`：那样转发会落到公网网卡上。
 
-## 3. Publish the ports (optional)
+## 3. 对外发布（可选）
 
-The forwards are on the server's loopback. To get HTTPS with a certificate and a password, put a reverse proxy in
-front — nginx, Caddy, Traefik, whatever the server already runs. An nginx example that publishes the device's DSH
-on `https://u30.example.com/`, with basic auth and WebSocket/SSE pass-through:
+转发只在服务器的回环上。要用 HTTPS、证书和密码对外，就在前面放一层反向代理——nginx、Caddy、Traefik，
+服务器上已经在用的那个就行。下面是把设备的 DSH 发布到 `https://u30.example.com/` 的 nginx 例子，
+带基础认证和 WebSocket/SSE 透传：
 
 ```nginx
 server {
@@ -73,7 +72,7 @@ server {
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_set_header Upgrade           $http_upgrade;
         proxy_set_header Connection        $connection_upgrade;
-        proxy_buffering off;          # DSH streams
+        proxy_buffering off;          # DSH 是流式输出
         proxy_read_timeout 3600s;
     }
 }
@@ -83,18 +82,17 @@ server {
 printf 'u30:%s\n' "$(openssl passwd -apr1 'change-me')" | sudo tee /etc/nginx/u30.htpasswd
 ```
 
-Add `map $http_upgrade $connection_upgrade { default upgrade; '' close; }` in the `http {}` block if it is not
-there already.
+如果 `http {}` 块里还没有，补上 `map $http_upgrade $connection_upgrade { default upgrade; '' close; }`。
 
-## 4. Verify
+## 4. 验证
 
-On the server:
+在服务器上：
 
 ```sh
-ss -tlnp | grep -E '13080|12222'      # bound by sshd, on 127.0.0.1
-curl -sI http://127.0.0.1:13080       # the device's service
-ssh -p 12222 root@127.0.0.1           # the device's sshd
+ss -tlnp | grep -E '13080|12222'      # 由 sshd 绑定，只在 127.0.0.1
+curl -sI http://127.0.0.1:13080       # 设备上的服务
+ssh -p 12222 root@127.0.0.1           # 设备的 sshd
 ```
 
-If `ss` shows nothing, the device is not connected: `mu300-tunnel status` on the device (or `status` → `logs`)
-says why — usually the key line, or a port already taken on the server by another tunnel.
+`ss` 里什么都没有，说明设备没连上：在设备上看 `mu300-tunnel status`（或状态页里的 `logs`），
+通常是那行密钥没加对，或者端口已经被服务器上另一条隧道占了。

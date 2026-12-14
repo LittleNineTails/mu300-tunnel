@@ -1,74 +1,70 @@
 # mu300-tunnel
 
-A reverse SSH tunnel for the **ZTE F50 / MU300**, **U30 Air** and **V50** running
-[mu300-linux](https://github.com/dikeckaan/mu300-linux) — packaged as a **mu300-extra** module.
+**中文** | [English](README.en.md)
 
-The device is behind carrier NAT on its 5G modem: it has no public address, so nothing can reach it from outside.
-`mu300-tunnel` keeps one outbound SSH connection to a server you name, and that server listens on a few loopback
-ports for you. Anything on the server's `127.0.0.1:REMOTE_PORT` is carried down the tunnel to a port on the device.
+给 **ZTE F50 / MU300**、**U30 Air**、**V50** 上运行的 [mu300-linux](https://github.com/dikeckaan/mu300-linux)
+用的反向 SSH 隧道，打包成一个 **mu300-extra 模块**（和 `vpn` 模块同样的机制）。
+
+设备用 5G 流量卡上网，出口在运营商 CGNAT 后面：没有公网地址，外面连不进来。`mu300-tunnel` 让设备主动连一台
+你指定的服务器，服务器在这条连接上开几个**只监听 127.0.0.1** 的端口；访问服务器 `127.0.0.1:远端端口` 的流量，
+会顺着隧道回到设备上的 `127.0.0.1:本地端口`。
 
 ```
-  you ──► https://ds.example.com ──► nginx on the server ──► 127.0.0.1:13080
-                                                                  │
-                                            the device's ssh ─────┘  (the device opened the connection)
-                                                                  │
-                                                     127.0.0.1:3080 on the device
+  你 ──► https://ds.example.com ──► 服务器 nginx ──► 127.0.0.1:13080
+                                                        │
+                                  设备的 ssh 连出去 ─────┘（连接由设备主动建立）
+                                                        │
+                                            设备上的 127.0.0.1:3080
 ```
 
-A typical use: run DSH (`dsh web`) or any web UI on the device's `127.0.0.1:3080`, keep the device's sshd on
-`127.0.0.1:22`, and reach both from the server — `127.0.0.1:13080` and `127.0.0.1:12222`. The server publishes
-them over HTTPS with its own certificate and authentication, so the device never needs a public address, a port
-forward or a DDNS name.
+典型用法：设备上跑 DSH（`dsh web`，监听 `127.0.0.1:3080`）和 sshd（`127.0.0.1:22`），服务器上就能通过
+`127.0.0.1:13080` 和 `127.0.0.1:12222` 访问它们，再用服务器自己的证书和认证对外提供 HTTPS。设备不需要公网 IP、
+不需要端口映射、不需要 DDNS。
 
-## Requirements
+## 前提
 
-* a device with mu300-linux **v2026.10.16 or newer** (the release whose `mu300-extra` installs modules: `requires`),
-* an SSH client on the device (`openssh-client` on Ubuntu — the images have it; OpenWrt's dropbear client works too),
-* an SSH account on a server you can reach from the device, with a key.
+* 设备的 mu300-linux 是 **v2026.10.16 或更新**（这个版本的 `mu300-extra` 才安装模块；模块里的 `requires` 就是它），
+* 设备上有 ssh 客户端（Ubuntu 镜像自带 `openssh-client`；OpenWrt 的 dropbear 客户端也可以用），
+* 服务器上一个 SSH 账号，用密钥登录。
 
-## Install
+## 安装
 
-Download `mu300-linux-tunnel.tar.gz` (and `SHA256SUMS`) from the releases page, copy both to the device, then:
+从 Releases 下载 `mu300-linux-tunnel.tar.gz` 和 `SHA256SUMS`，拷到设备上，然后：
 
 ```sh
 sudo mu300-extra install tunnel --from ./mu300-linux-tunnel.tar.gz
 ```
 
-or, from a clone of this repository, build the module and copy the two files over:
+或者在本仓库里构建再拷过去：
 
 ```sh
-sh tools/make-module.sh dist v0.1.0     # dist/mu300-linux-tunnel.tar.gz + SHA256SUMS
-```
-
-`install.sh` does the same and prints the next steps:
-
-```sh
+sh tools/make-module.sh dist v0.1.0     # 生成 dist/mu300-linux-tunnel.tar.gz 和 SHA256SUMS
 sh install.sh dist/mu300-linux-tunnel.tar.gz
 ```
 
-The module is an *extra of your own*: it lives in `/mnt/mu300-disk/extra/tunnel`, is shared by every installed
-system (Ubuntu and OpenWrt), survives `mu300-update apply`, is never downloaded, and is not listed by
-`mu300-extra list` — `mu300-extra status tunnel` shows it.
+这个模块属于 mu300-extra 的 “自己的模块”（own extra）：装在 `/mnt/mu300-disk/extra/tunnel`，Ubuntu 和 OpenWrt
+两个系统共用，`mu300-update apply` 之后仍然在，不会被自动下载，也不会出现在 `mu300-extra list` 里
+（用 `mu300-extra status tunnel` 查看）。
 
-## Configure
+## 配置
 
-### 1. The key and the line for the server
+### 1. 生成密钥，拿到要粘到服务器的那一行
 
 ```sh
 sudo mu300-tunnel keygen
 ```
 
-It creates `/mnt/mu300-disk/extra/tunnel/ssh/id_ed25519` and prints one `authorized_keys` line that already
-carries a `permitlisten` for every forward, for example:
+会生成 `/mnt/mu300-disk/extra/tunnel/ssh/id_ed25519`，并打印一行 `authorized_keys`，里面已经按当前的转发写好
+`permitlisten`，例如：
 
 ```
 restrict,port-forwarding,permitlisten="127.0.0.1:13080",permitlisten="127.0.0.1:12222" ssh-ed25519 AAAA... mu300-tunnel@u30air
 ```
 
-Append it to the server account's `~/.ssh/authorized_keys` (one line). `restrict` + `port-forwarding` +
-`permitlisten` mean the key can do nothing but open exactly those loopback ports: no shell, no other port.
+把这行追加到服务器账号的 `~/.ssh/authorized_keys`。`restrict` + `port-forwarding` + `permitlisten` 表示这把
+密钥只能开这几个回环端口：拿不到 shell，也开不了别的端口。
 
-### 2. The server and the forwards
+### 2. 指定服务器和端口
 
 ```sh
 sudo mu300-tunnel set --server 203.0.113.10 --user tunnel \
@@ -76,114 +72,108 @@ sudo mu300-tunnel set --server 203.0.113.10 --user tunnel \
      --forward 12222:22
 ```
 
-`--forward REMOTE:LOCAL` — the server will listen on `127.0.0.1:REMOTE`, the traffic goes to the device's
-`127.0.0.1:LOCAL`. Repeat the flag for more forwards. `--port` changes the SSH port (default 22), `--identity`
-changes the key path.
+`--forward 远端:本地`：服务器监听 `127.0.0.1:远端`，转发到设备的 `127.0.0.1:本地`。可以写多条。
+`--port` 改 SSH 端口（默认 22），`--identity` 改密钥路径。
 
-### 3. Test, then switch it on
-
-```sh
-sudo mu300-tunnel test     # connects, holds 8 s, reports whether authentication and every forward were accepted
-sudo mu300-tunnel on       # enable at boot and start now
-```
-
-Check from the server:
+### 3. 测试并打开
 
 ```sh
-curl -sI http://127.0.0.1:13080        # the device's 3080
-ssh -p 12222 root@127.0.0.1            # the device's sshd
+sudo mu300-tunnel test     # 真正连一次，保持 8 秒，报告认证和每条转发是否被接受
+sudo mu300-tunnel on       # 开机自启并立即启动
 ```
 
-## Commands
+在服务器上验证：
 
-| command | what it does |
+```sh
+curl -sI http://127.0.0.1:13080        # 设备的 3080
+ssh -p 12222 root@127.0.0.1            # 设备的 sshd
+```
+
+## 命令
+
+| 命令 | 作用 |
 |---|---|
-| `mu300-tunnel` / `mu300-tunnel menu` | the menu on a terminal (mu300-toolkit's look), the status otherwise |
-| `mu300-tunnel keygen [--force]` | create the key, print the `authorized_keys` line |
-| `mu300-tunnel show` | print the line again (after changing the forwards) |
-| `mu300-tunnel set ...` | write the configuration (server, port, user, key, forwards) |
-| `mu300-tunnel on` / `off` / `restart` | start at boot and now / stop / restart |
-| `mu300-tunnel status` | configuration, service state, the last log lines |
-| `mu300-tunnel test` | one real connection, held 8 s |
-| `mu300-tunnel logs [N]` | the service's log |
-| `mu300-tunnel run` | what the service runs (not for interactive use) |
+| `mu300-tunnel` / `mu300-tunnel menu` | 有终端时打开菜单（mu300-toolkit 风格），否则显示状态 |
+| `mu300-tunnel keygen [--force]` | 生成密钥，打印 `authorized_keys` 行 |
+| `mu300-tunnel show` | 再打印一次那行（改过转发之后用） |
+| `mu300-tunnel set ...` | 写配置（服务器、端口、用户、密钥、转发） |
+| `mu300-tunnel on` / `off` / `restart` | 开机自启并启动 / 停止 / 重启 |
+| `mu300-tunnel status` | 配置、服务状态、最近日志 |
+| `mu300-tunnel test` | 实连一次，保持 8 秒 |
+| `mu300-tunnel logs [N]` | 服务日志 |
+| `mu300-tunnel run` | 服务实际执行的命令（不要手动用） |
 
-## The switch, the menu and the service pages
+## 开关、菜单和服务页
 
-* **The switch.** `mu300-tunnel on` / `off` write `ENABLE=1|0` and `systemctl enable|disable` (or `init.d` on OpenWrt),
-  so the state survives a reboot. The menu's items 2 and 3 are the same switch.
-* **The menu.** Run `mu300-tunnel` on a terminal and it draws the same kind of screen as `mu300-toolkit` — the same
-  colours, title bar, numbered items and "Press Enter" — with the status, the on/off switch, restart, server and
-  forwards editing, the key and the line for the server, a connection test and the log.
-* **The service pages.** The unit is a normal system service, so it shows up where the system lists them:
-  * Ubuntu with the `panel` extra: **Cockpit → Services** (start/stop/restart, enable at boot);
-  * OpenWrt: **LuCI → System → Startup**, and `mu300-toolkit`'s **Services** page (it lists `/etc/init.d/mu300-*`,
-    and `mu300-tunnel` matches);
-  * `mu300-toolkit` on Ubuntu keeps a fixed list of the system's own units, so the tunnel is managed from
-    `mu300-tunnel` itself there.
+* **开关**：`mu300-tunnel on` / `off` 会写 `ENABLE=1|0` 并 `systemctl enable|disable`（OpenWrt 上是 `init.d`），
+  重启后状态保持。菜单里的第 2、3 项就是这个开关。
+* **菜单**：在终端里直接运行 `mu300-tunnel`，界面照 `mu300-toolkit` 的样子画——同样的配色、标题栏、数字选项、
+  “Press Enter” 暂停——包含状态、开关、重启、服务器与转发编辑、密钥与服务器行、连接测试、日志。
+* **服务页**：单元是普通的系统服务，所以会出现在系统列服务的地方：
+  * Ubuntu 装了 `panel` 模块：**Cockpit → Services** 里可以启动/停止/重启、设置开机自启；
+  * OpenWrt：**LuCI → System → Startup**，以及 `mu300-toolkit` 的 **Services** 页（它列 `/etc/init.d/mu300-*`，
+    `mu300-tunnel` 正好匹配）；
+  * Ubuntu 上的 `mu300-toolkit` 用的是固定的服务名单，隧道不在其中，用 `mu300-tunnel` 自己的菜单管理。
 
-## The server address is yours
+## 服务器地址由你填
 
-Nothing is baked in: `--server` (or the menu's "Server and forwards") is the only place an address comes from, and
-the configuration file starts with no server at all. The addresses in this README and in the examples are
-documentation ranges (`203.0.113.0/24`), not a real host.
+模块里没有任何预置地址：唯一的来源是 `--server`（或菜单里的“Server and forwards”），配置文件初始为空。
+README 和示例里的地址都是文档保留网段（`203.0.113.0/24`），不是真实主机。
 
-## Where things live
+## 服务端部署
+
+[docs/SERVER.md](docs/SERVER.md) 是手工步骤，`server/install-server.sh` 把它们做成一条命令：
+
+```sh
+sudo sh server/install-server.sh --user mu300-tunnel
+# 把设备上 `mu300-tunnel show` 打印的那行粘进去
+```
+
+它会建 nologin 账号、写入 `restrict,port-forwarding,permitlisten=...` 那行、检查 sshd 是否允许转发、
+`GatewayPorts` 是否为 `no`，并打印设备现在可用的端口。对外的 TLS 和认证交给反向代理（同一页有 nginx 示例）。
+
+## 文件位置
 
 ```
 /mnt/mu300-disk/extra/tunnel/
-├── bin/mu300-tunnel        the command (linked as /opt/mu300/bin/mu300-tunnel)
-├── tunnel.conf             ENABLE, SERVER, SERVER_PORT, USER, IDENTITY, FORWARD lines (600)
-├── ssh/id_ed25519          the key (600), ssh/known_hosts the server's host key
-├── service/                systemd and procd units
-└── hooks/                  link/unlink into each system (run by mu300-extra at install and at boot)
+├── bin/mu300-tunnel        命令（链接为 /opt/mu300/bin/mu300-tunnel）
+├── tunnel.conf             ENABLE、SERVER、SERVER_PORT、USER、IDENTITY、FORWARD（600）
+├── ssh/id_ed25519          私钥（600），ssh/known_hosts 是服务器主机密钥
+├── service/                systemd 和 procd 单元
+└── hooks/                  安装时和每次开机往各系统里链接（link/unlink）
 ```
 
-`ENABLE=1` in `tunnel.conf` is what makes `hooks/link` enable the unit when a system updates or is installed again.
-Editing the file by hand is fine; `mu300-tunnel restart` reads it again.
+`tunnel.conf` 里的 `ENABLE=1` 是 `hooks/link` 在系统更新/重装后仍然启用服务的依据。手工改文件也可以，
+改完 `mu300-tunnel restart` 重新读取。
 
-## Security
+## 安全
 
-* The key is limited on the server side by `restrict,port-forwarding,permitlisten=...`; it cannot open a shell or a
-  port you did not name. Keep `/mnt/mu300-disk/extra/tunnel/ssh/id_ed25519` at mode 600 and out of git.
-* The forwarded ports are bound to the **server's loopback** (`127.0.0.1`), not to the internet. Publish them with a
-  reverse proxy that has its own TLS and authentication — see [docs/SERVER.md](docs/SERVER.md).
-* Rotate with `mu300-tunnel keygen --force`, then replace the line in the server's `authorized_keys`.
+* 服务器侧密钥被 `restrict,port-forwarding,permitlisten=...` 限死：不能开 shell，也不能开你没写进去的端口。
+  设备上的 `/mnt/mu300-disk/extra/tunnel/ssh/id_ed25519` 保持 600，别提交进 git。
+* 转发端口只绑在**服务器回环** `127.0.0.1`，不暴露公网。要对外访问就套一层带证书和认证的反向代理，
+  见 [docs/SERVER.md](docs/SERVER.md)。
+* 换密钥：`mu300-tunnel keygen --force`，然后替换服务器 `authorized_keys` 里那一行。
 
-## Remove
+## 卸载
 
 ```sh
 sudo mu300-extra remove tunnel
 ```
 
-`hooks/unlink` stops and disables the service and removes the unit and the command link on every system; the
-configuration and the key stay in the extra's directory until you delete it.
+`hooks/unlink` 会在每个系统里停服务、取消自启、删掉单元和命令链接；配置和密钥留在 extra 目录里，
+需要的话自己删。
 
-## Server side
-
-[docs/SERVER.md](docs/SERVER.md) has the manual steps, and `server/install-server.sh` does them:
+## 构建与发布
 
 ```sh
-sudo sh server/install-server.sh --user mu300-tunnel
-# paste the line `mu300-tunnel show` printed on the device
+sh tools/make-module.sh dist v0.1.0     # 确定性 tarball、SHA256SUMS、VERSIONS
+sh tests/test_module.sh                 # 校验打包规则、命令、hooks（不需要设备）
 ```
 
-It creates the nologin account, installs the `restrict,port-forwarding,permitlisten=...` line, checks that sshd
-allows forwarding and that `GatewayPorts` is `no`, and prints the ports the device may now use. TLS and
-authentication in front of them are the reverse proxy's job (nginx example in the same page).
+`.github/workflows/release.yml` 在打 `v*` tag 时构建同样的文件并挂到 GitHub Release 上。
+`SOURCE_DATE_EPOCH` 可以固定时间戳，得到可复现的字节。
 
-## Build and release
+## 许可
 
-```sh
-sh tools/make-module.sh dist v0.1.0     # deterministic tarball, SHA256SUMS, VERSIONS
-sh tests/test_module.sh                 # archive rules, the command, the hooks — no device needed
-```
-
-The release workflow (`.github/workflows/release.yml`) builds the same files on a `v*` tag and attaches them to
-the GitHub release. `SOURCE_DATE_EPOCH` pins the archive's timestamps for reproducible bytes.
-
-## License
-
-MIT. The module follows the conventions of
-[mu300-linux-vpn](https://github.com/dikeckaan/mu300-linux-vpn) and `mu300-extra`'s own-extras support in
-[mu300-linux](https://github.com/dikeckaan/mu300-linux).
+MIT。模块的约定照着 [mu300-linux-vpn](https://github.com/dikeckaan/mu300-linux-vpn) 和
+[mu300-linux](https://github.com/dikeckaan/mu300-linux) 里 `mu300-extra` 的 own-extra 机制实现。
