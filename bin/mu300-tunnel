@@ -58,7 +58,7 @@ mu300-tunnel - reverse SSH tunnel from the MU300 to a server you name
   mu300-tunnel menu
   mu300-tunnel keygen [--force]
   mu300-tunnel set --server HOST [--port 22] [--user NAME] [--identity FILE]
-                   --forward REMOTE_PORT:LOCAL_PORT [--forward ...]
+                   --forward REMOTE_PORT:LOCAL_PORT[:NAME] [--forward ...]
   mu300-tunnel on | off | restart | status | test | show | json
   mu300-tunnel run
 
@@ -116,13 +116,29 @@ valid_port() {
     [ "$1" -ge 1 ] && [ "$1" -le 65535 ]
 }
 
-valid_forward() { # REMOTE:LOCAL
-    _r=${1%%:*}
-    _l=${1#*:}
-    [ "$_r" != "$1" ] || return 1
-    case $_l in *:*) return 1 ;; esac
-    valid_port "$_r" && valid_port "$_l"
+valid_forward() { # REMOTE:LOCAL[:LABEL]
+    _f=$1
+    _r=${_f%%:*}
+    _rest=${_f#*:}
+    [ "$_rest" != "$_f" ] || return 1
+    _l=${_rest%%:*}
+    _lab=
+    case $_rest in
+        *:*) _lab=${_rest#*:} ;;
+    esac
+    valid_port "$_r" && valid_port "$_l" || return 1
+    if [ -n "$_lab" ]; then
+        case $_lab in
+            *[!A-Za-z0-9._-]*) return 1 ;;
+        esac
+        [ ${#_lab} -le 24 ] || return 1
+    fi
+    return 0
 }
+
+fwd_remote() { printf '%s' "${1%%:*}"; }
+fwd_local() { _r=${1#*:}; printf '%s' "${_r%%:*}"; }
+fwd_label() { _r=${1#*:}; case $_r in *:*) printf '%s' "${_r#*:}" ;; esac; }
 
 # ---- the ssh command line ------------------------------------------------------------------------------------------
 is_openssh() { ssh -V 2>&1 | grep -q OpenSSH; }
@@ -141,7 +157,7 @@ build_argv() {
         ARGV="$ARGV -y -K 30 -i $IDENTITY -p $SERVER_PORT"
     fi
     for _f in $FORWARDS; do
-        ARGV="$ARGV -R 127.0.0.1:${_f%%:*}:127.0.0.1:${_f#*:}"
+        ARGV="$ARGV -R 127.0.0.1:$(fwd_remote "$_f"):127.0.0.1:$(fwd_local "$_f")"
     done
     ARGV="$ARGV $TUSER@$SERVER"
 }
@@ -277,7 +293,10 @@ cmd_status() {
     say "  identity     $IDENTITY $_k"
     if [ -n "$FORWARDS" ]; then
         say "  forwards     (server 127.0.0.1:REMOTE -> device 127.0.0.1:LOCAL)"
-        for _f in $FORWARDS; do say "               ${_f%%:*} -> ${_f#*:}"; done
+        for _f in $FORWARDS; do
+            _lab=$(fwd_label "$_f")
+            say "               $(fwd_remote "$_f") -> $(fwd_local "$_f")${_lab:+  [$_lab]}"
+        done
     else
         say "  forwards     <none>"
     fi

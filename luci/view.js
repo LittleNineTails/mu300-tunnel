@@ -34,12 +34,13 @@ return view.extend({
 		this.sw = E('span', {}, '--');
 		this.key = E('span', {}, '--');
 		this.pub = E('pre', { 'style': 'white-space:pre-wrap;word-break:break-all;margin:6px 0' }, '');
+		this.fwdList = E('div', {}, '');
 		this.log = E('pre', { 'style': 'white-space:pre-wrap;max-height:260px;overflow:auto;margin:6px 0' }, '');
 
 		this.server = E('input', { 'class': 'cbi-input-text', 'type': 'text', 'placeholder': '服务器地址', 'value': st.server || '' });
 		this.port = E('input', { 'class': 'cbi-input-text', 'type': 'number', 'min': '1', 'max': '65535', 'value': st.port || 22, 'style': 'width:8em' });
 		this.user = E('input', { 'class': 'cbi-input-text', 'type': 'text', 'placeholder': 'SSH 账号', 'value': st.user || 'root' });
-		this.fwd = E('input', { 'class': 'cbi-input-text', 'type': 'text', 'placeholder': '13080:3080 12222:22',
+		this.fwd = E('input', { 'class': 'cbi-input-text', 'type': 'text', 'placeholder': '13080:3080:dsh 12222:22:sshd',
 			'value': (st.forwards || []).join(' ') });
 
 		var buttons = E('div', { 'style': 'display:flex;gap:8px;flex-wrap:wrap;margin:10px 0' }, [
@@ -56,12 +57,13 @@ return view.extend({
 			row('开关', this.sw),
 			row('服务', this.svc),
 			row('密钥', this.key),
+			row('转发', this.fwdList),
 			row('公钥（加到服务器的 authorized_keys）', this.pub),
 			E('h3', {}, '设置'),
 			row('服务器', this.server),
 			row('SSH 端口', this.port),
 			row('账号', this.user),
-			row('转发（服务器端口:设备端口，空格分隔）', this.fwd),
+			row('转发（服务器端口:设备端口[:名字]，空格分隔）', this.fwd),
 			buttons,
 			this.msg,
 			E('h3', {}, '日志'),
@@ -136,6 +138,14 @@ return view.extend({
 		if (document.activeElement !== this.port) this.port.value = st.port || 22;
 		if (document.activeElement !== this.user) this.user.value = st.user || 'root';
 		if (document.activeElement !== this.fwd) this.fwd.value = (st.forwards || []).join(' ');
+		var list = st.forwards || [];
+		this.fwdList.textContent = '';
+		if (!list.length)
+			this.fwdList.appendChild(E('span', { 'class': 'cbi-value-description' }, '（还没有转发）'));
+		list.forEach(function (f) {
+			var p = String(f).split(':');
+			this.appendChild(E('div', {}, p[0] + ' → ' + p[1] + (p[2] ? '（' + p[2] + '）' : '')));
+		}, this.fwdList);
 	},
 
 	note: function(text, bad) {

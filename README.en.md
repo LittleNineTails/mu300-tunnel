@@ -133,6 +133,13 @@ Nothing is baked in: `--server` (or the menu's "Server and forwards") is the onl
 the configuration file starts with no server at all. The addresses in this README and in the examples are
 documentation ranges (`203.0.113.0/24`), not a real host.
 
+## Several ports
+
+Repeat `--forward REMOTE:LOCAL` for each service; an optional third field names it for the panel and the status
+(it is display only): `--forward 13080:3080:dsh --forward 12222:22:sshd`. The server port must be unique, the device
+port is the service's own, and `authorized_keys` must permit every server port — `mu300-tunnel show` prints the line
+for the current set. nginx can publish them on one site by path or domain, or on one port each.
+
 ## Where things live
 
 ```

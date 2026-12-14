@@ -53,9 +53,9 @@ chmod 755 "$X/bin/mu300-tunnel"
 CONF=$X/tunnel.conf
 export MU300_TUNNEL_CONF=$CONF
 
-sh "$X/bin/mu300-tunnel" set --server 203.0.113.10 --user tunnel --forward 13080:3080 --forward 12222:22 >/dev/null
+sh "$X/bin/mu300-tunnel" set --server 203.0.113.10 --user tunnel --forward 13080:3080:dsh --forward 12222:22 >/dev/null
 grep -qx 'SERVER=203.0.113.10' "$CONF" || fail "server not saved"
-grep -qx 'FORWARD=13080:3080' "$CONF" || fail "first forward not saved"
+grep -qx 'FORWARD=13080:3080:dsh' "$CONF" || fail "first forward not saved"
 [ "$(grep -c '^FORWARD=' "$CONF")" = 2 ] || fail "expected two forwards"
 ok "set writes the configuration"
 
@@ -86,7 +86,7 @@ STATUS_JSON=$(sh "$X/bin/mu300-tunnel" json)
 python3 -c '
 import json, sys
 d = json.loads(sys.argv[1])
-assert d["server"] == "203.0.113.10" and d["forwards"] == ["13080:3080", "12222:22"], d
+assert d["server"] == "203.0.113.10" and d["forwards"] == ["13080:3080:dsh", "12222:22"], d
 assert d["enabled"] == 1 and d["identity_exists"] == 1
 ' "$STATUS_JSON" || fail "json output: $STATUS_JSON"
 ok "json gives the page its state"
