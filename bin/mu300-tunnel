@@ -368,6 +368,19 @@ cmd_test() {
     return 1
 }
 
+_fail() {
+    case $2 in
+        *certificate*|*SSL*|*ssl*)
+            die "同步失败：证书不匹配。同步地址请填证书对应的域名（不要用 IP），例如 https://你的域名:9443" ;;
+        *401*|*Unauthorized*|*"bad token"*)
+            die "同步失败：同步密钥不对（在门户首页重新复制）" ;;
+        *404*)
+            die "同步失败：同步地址不对（应是门户根地址，例如 https://域名:9443）" ;;
+        *)
+            die "同步失败：$2" ;;
+    esac
+}
+
 cmd_sync() {
     load_conf
     [ -n "$SYNC_URL" ] || die "no sync url: mu300-tunnel set --sync-url https://服务器:9443 --sync-token TOKEN"
@@ -387,10 +400,10 @@ cmd_sync() {
     _url=${SYNC_URL%/}/api/sync
     if command -v curl >/dev/null 2>&1; then
         _resp=$(curl -fsS --max-time 20 -H "Authorization: Bearer $SYNC_TOKEN" -H 'Content-Type: application/json' \
-            --data "$_body" "$_url") || die "sync failed"
+            --data "$_body" "$_url" 2>&1) || _fail "curl" "$_resp"
     elif command -v wget >/dev/null 2>&1; then
         _resp=$(wget -qO- --header="Authorization: Bearer $SYNC_TOKEN" --header='Content-Type: application/json' \
-            --post-data="$_body" "$_url") || die "sync failed"
+            --post-data="$_body" "$_url" 2>&1) || _fail "wget" "$_resp"
     else
         die "curl or wget is needed to sync"
     fi
