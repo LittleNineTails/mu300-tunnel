@@ -8,7 +8,7 @@
 var callStatus  = rpc.declare({ object: 'mu300tunnel', method: 'status' });
 var callLog     = rpc.declare({ object: 'mu300tunnel', method: 'log' });
 var callSet     = rpc.declare({ object: 'mu300tunnel', method: 'set',
-	params: [ 'server', 'port', 'user', 'forwards', 'sync_url', 'sync_token' ] });
+	params: [ 'server', 'port', 'user', 'forwards', 'sync_url', 'sync_token', 'target_host' ] });
 var callOn      = rpc.declare({ object: 'mu300tunnel', method: 'on' });
 var callOff     = rpc.declare({ object: 'mu300tunnel', method: 'off' });
 var callRestart = rpc.declare({ object: 'mu300tunnel', method: 'restart' });
@@ -31,6 +31,7 @@ return view.extend({
 		this.log = el('pre', { 'style': 'white-space:pre-wrap;max-height:220px;overflow:auto;font-size:12px' }, '');
 		this.syncUrl = inp({ 'type': 'text', 'placeholder': 'https://<服务器地址>:9443', 'value': this.st.sync_url || '' });
 		this.syncToken = inp({ 'type': 'password', 'placeholder': this.st.sync_token_set ? '已设置，留空不改' : '门户首页里的同步密钥' });
+		this.targetHost = inp({ 'type': 'text', 'placeholder': '127.0.0.1', 'value': this.st.target_host || '127.0.0.1' });
 
 		var self = this;
 		var statusRow = el('div', { 'style': 'display:flex;gap:20px;flex-wrap:wrap;margin-bottom:12px' }, [
@@ -50,6 +51,10 @@ return view.extend({
 			el('div', { 'style': 'opacity:.6;font-size:12px;margin-bottom:8px' },
 				'填门户首页给的同步地址和密钥。同步后服务器会准备好 SSH 账号和公钥，并把端口列表下发下来。'),
 			el('div', { 'style': 'display:flex;gap:8px;flex-wrap:wrap' }, [ this.syncUrl, this.syncToken ]),
+			el('div', { 'style': 'margin-top:8px;display:flex;gap:8px;align-items:center' }, [
+				el('span', { 'style': 'opacity:.6;font-size:12px' }, '设备内目标地址'),
+				this.targetHost
+			]),
 			el('div', { 'style': 'margin-top:10px' }, [
 				this.btn('保存并同步', 'cbi-button-apply', function() { return self.saveAndSync(); })
 			])
@@ -95,7 +100,8 @@ return view.extend({
 		var self = this;
 		this.note('同步中…');
 		return callSet(this.st.server || '', String(this.st.port || 22), this.st.user || '',
-			this.st.forwards || [], this.syncUrl.value.trim(), this.syncToken.value.trim()).then(function(st) {
+			this.st.forwards || [], this.syncUrl.value.trim(), this.syncToken.value.trim(),
+			this.targetHost.value.trim()).then(function(st) {
 			if (st && st.error) { self.note('保存失败：' + st.error, true); return; }
 			self.update(st || {});
 			return callSync().then(function(r) {
@@ -137,6 +143,7 @@ return view.extend({
 		this.key.textContent = st.identity_exists ? '已生成' : '未生成';
 		this.key.style.cssText = 'display:inline-block;padding:1px 9px;border-radius:99px;font-size:12px;background:#e8f0fe;color:#1a56db';
 		if (document.activeElement !== this.syncUrl) this.syncUrl.value = st.sync_url || '';
+		if (document.activeElement !== this.targetHost) this.targetHost.value = st.target_host || '127.0.0.1';
 		var list = st.forwards || [];
 		this.fwd.textContent = list.length ? list.join('    ') : '（还没有端口，去服务器门户添加）';
 	},

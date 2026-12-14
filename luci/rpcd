@@ -79,6 +79,8 @@ case "$1" in
                 json_get_var _stok sync_token
                 [ -n "$_surl" ] && set -- "$@" --sync-url "$_surl"
                 [ -n "$_stok" ] && set -- "$@" --sync-token "$_stok"
+                json_get_var _thost target_host
+                [ -n "$_thost" ] && set -- "$@" --target-host "$_thost"
                 _ifs=$IFS
                 IFS=' '
                 for _f in $_fwd; do
