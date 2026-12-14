@@ -2,8 +2,8 @@
 'require view';
 'require rpc';
 
-/* 服务 > SSH 隧道：设备端只填“同步地址 + 同步密钥 + 设备端口”。
- * 服务器地址、SSH 账号和公钥都由门户在同步时下发/安装，设备上不需要再维护一套账号。 */
+/* 服务 > SSH 隧道：设备端只做三件事——看状态、开关、用同步密钥跟服务器对齐。
+ * 端口列表在服务器门户里增删，设备不再自己配端口。 */
 
 var callStatus  = rpc.declare({ object: 'mu300tunnel', method: 'status' });
 var callLog     = rpc.declare({ object: 'mu300tunnel', method: 'log' });
@@ -17,7 +17,6 @@ var callSync    = rpc.declare({ object: 'mu300tunnel', method: 'sync' });
 
 function el(tag, attrs, kids) { return E(tag, attrs || {}, kids || []); }
 function inp(attrs) { return el('input', Object.assign({ 'class': 'cbi-input-text' }, attrs || {})); }
-function card(title, kids) { return el('div', { 'class': 'cbi-section' }, [ el('h3', { 'style': 'margin:0 0 8px' }, title) ].concat(kids)); }
 function pill(t, st) { return el('span', { 'style': 'display:inline-block;padding:1px 9px;border-radius:99px;font-size:12px;' + st }, t); }
 var OK = 'background:#e6f4ea;color:#137333', BAD = 'background:#fce8e6;color:#a50e0e', WARN = 'background:#fef7e0;color:#8a6d00';
 
@@ -28,8 +27,8 @@ return view.extend({
 		this.st = st || {};
 		this.msg = el('div', { 'style': 'margin:10px 0;font-weight:bold;min-height:1.3em' });
 		this.sw = pill('--', ''); this.svc = pill('--', ''); this.key = pill('--', '');
+		this.fwd = el('div', { 'style': 'font-size:13px' }, '');
 		this.log = el('pre', { 'style': 'white-space:pre-wrap;max-height:220px;overflow:auto;font-size:12px' }, '');
-		this.rows = []; this.rowBox = el('div', {});
 		this.syncUrl = inp({ 'type': 'text', 'placeholder': 'https://<服务器地址>:9443', 'value': this.st.sync_url || '' });
 		this.syncToken = inp({ 'type': 'password', 'placeholder': this.st.sync_token_set ? '已设置，留空不改' : '门户首页里的同步密钥' });
 
@@ -46,25 +45,21 @@ return view.extend({
 			this.btn('测试连接', 'cbi-button', function() { return self.test(); })
 		]);
 
-		var addBtn = el('button', { 'class': 'cbi-button' }, '＋ 添加');
-		addBtn.addEventListener('click', function(ev) { ev.preventDefault(); self.addRow(''); });
-
-		var syncCard = card('同步到服务器门户', [
+		var syncCard = el('div', { 'class': 'cbi-section' }, [
+			el('h3', { 'style': 'margin:0 0 8px' }, '同步密钥'),
 			el('div', { 'style': 'opacity:.6;font-size:12px;margin-bottom:8px' },
-				'地址和密钥在门户首页“设备同步”里。保存并同步后，门户会自动准备 SSH 账号和公钥，并把连接信息写回设备。'),
+				'填门户首页给的同步地址和密钥。同步后服务器会准备好 SSH 账号和公钥，并把端口列表下发下来。'),
 			el('div', { 'style': 'display:flex;gap:8px;flex-wrap:wrap' }, [ this.syncUrl, this.syncToken ]),
 			el('div', { 'style': 'margin-top:10px' }, [
 				this.btn('保存并同步', 'cbi-button-apply', function() { return self.saveAndSync(); })
 			])
 		]);
 
-		var fwdCard = card('设备端口', [
+		var fwdCard = el('div', { 'class': 'cbi-section' }, [
+			el('h3', { 'style': 'margin:0 0 8px' }, '服务器下发的端口'),
 			el('div', { 'style': 'opacity:.6;font-size:12px;margin-bottom:8px' },
-				'填 MU300 上服务的端口（DSH 是 3080）。服务器内部会自动安排，不用管；浏览器里只用到 9443。'),
-			this.rowBox,
-			el('div', { 'style': 'display:flex;gap:8px;margin-top:8px;flex-wrap:wrap' }, [
-				addBtn, this.btn('保存端口', 'cbi-button-apply', function() { return self.save(); })
-			])
+				'端口在服务器门户里增删，这里只显示结果；同步一次就会更新。'),
+			this.fwd
 		]);
 
 		var adv = el('details', {}, [
@@ -95,70 +90,17 @@ return view.extend({
 		return b;
 	},
 
-	makeRow: function(spec) {
-		var self = this;
-		var p = String(spec || '').split(':');
-		var local = inp({ 'type': 'number', 'min': '1', 'max': '65535', 'placeholder': '设备端口', 'style': 'width:8em', 'value': p[1] || p[0] || '' });
-		var name = inp({ 'type': 'text', 'placeholder': '名字（可选）', 'style': 'width:9em', 'value': p[2] || '' });
-		var row = { local: local, name: name, remoteFixed: (p[1] && String(p[0]) !== String(10000 + (+p[1]))) ? p[0] : '' };
-		var del = el('button', { 'class': 'cbi-button cbi-button-remove' }, '删除');
-		del.addEventListener('click', function(ev) {
-			ev.preventDefault();
-			var i = self.rows.indexOf(row);
-			if (i >= 0) self.rows.splice(i, 1);
-			if (row.el.parentNode) row.el.parentNode.removeChild(row.el);
-		});
-		row.el = el('div', { 'style': 'display:flex;gap:6px;align-items:center;margin:6px 0;flex-wrap:wrap' }, [ local, name, del ]);
-		return row;
-	},
-
-	addRow: function(spec) {
-		var row = this.makeRow(spec);
-		this.rows.push(row);
-		this.rowBox.appendChild(row.el);
-	},
-
-	fillRows: function(list) {
-		this.rowBox.textContent = '';
-		this.rows = [];
-		(list || []).forEach(function(f) { this.addRow(f); }, this);
-		if (!this.rows.length) this.addRow('');
-	},
-
-	collect: function() {
-		var out = [];
-		this.rows.forEach(function(row) {
-			var l = String(row.local.value).trim(), n = String(row.name.value).trim();
-			if (!l && !n) return;
-			if (!/^[0-9]+$/.test(l) || +l < 1 || +l > 65535) throw '设备端口要填 1-65535 的数字';
-			if (n && !/^[A-Za-z0-9._-]{1,24}$/.test(n)) throw '名字只能用字母、数字、. _ -';
-			var auto = (10000 + (+l) <= 65535) ? (10000 + (+l)) : (+l);
-			out.push((row.remoteFixed || auto) + ':' + l + (n ? ':' + n : ''));
-		});
-		if (!out.length) throw '至少填一个设备端口（DSH 是 3080）';
-		return out;
-	},
-
-	save: function() {
-		var list;
-		try { list = this.collect(); } catch (e) { this.note(String(e), true); return Promise.resolve(); }
-		return this.act(callSet(this.st.server || '', String(this.st.port || 22), this.st.user || '',
-			list, this.syncUrl.value.trim(), ''), '端口已保存');
-	},
-
 	saveAndSync: function() {
-		var list;
-		try { list = this.collect(); } catch (e) { this.note(String(e), true); return Promise.resolve(); }
 		if (!this.syncUrl.value.trim()) { this.note('先填同步地址（门户首页里有）', true); return Promise.resolve(); }
 		var self = this;
-		this.note('保存并同步中…');
+		this.note('同步中…');
 		return callSet(this.st.server || '', String(this.st.port || 22), this.st.user || '',
-			list, this.syncUrl.value.trim(), this.syncToken.value.trim()).then(function(st) {
+			this.st.forwards || [], this.syncUrl.value.trim(), this.syncToken.value.trim()).then(function(st) {
 			if (st && st.error) { self.note('保存失败：' + st.error, true); return; }
 			self.update(st || {});
 			return callSync().then(function(r) {
 				if (r && r.error) { self.note('同步失败：' + r.error, true); return; }
-				self.note('已同步：门户已配好账号和公钥');
+				self.note('已同步：端口列表已更新');
 			}, function() { self.note('同步请求失败（检查同步地址/密钥）', true); });
 		}, function() { self.note('请求失败', true); });
 	},
@@ -195,7 +137,8 @@ return view.extend({
 		this.key.textContent = st.identity_exists ? '已生成' : '未生成';
 		this.key.style.cssText = 'display:inline-block;padding:1px 9px;border-radius:99px;font-size:12px;background:#e8f0fe;color:#1a56db';
 		if (document.activeElement !== this.syncUrl) this.syncUrl.value = st.sync_url || '';
-		this.fillRows(st.forwards || []);
+		var list = st.forwards || [];
+		this.fwd.textContent = list.length ? list.join('    ') : '（还没有端口，去服务器门户添加）';
 	},
 
 	note: function(t, bad) {

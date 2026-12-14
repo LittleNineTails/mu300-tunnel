@@ -234,7 +234,10 @@ cmd_set() {
         die "set: --server (或 --sync-url) is required"
     fi
     [ -n "$TUSER" ] || TUSER=root
-    [ -n "$FORWARDS" ] || die "set: at least one --forward REMOTE:LOCAL is required"
+    # the port list can come from the portal at sync time: --forward is optional when --sync-url is set
+    if [ -z "$FORWARDS" ] && [ -z "$SYNC_URL" ]; then
+        die "set: at least one --forward REMOTE:LOCAL is required"
+    fi
     save_conf
     say "configuration saved to $CONF"
     sed 's/^/  /' "$CONF"
@@ -415,8 +418,18 @@ cmd_sync() {
         SERVER=$_h
         TUSER=$_u
         [ -z "$_p" ] || SERVER_PORT=$_p
+        _fw=$(printf '%s' "$_resp" | sed -n 's/.*"forwards":\[\(.*\)\].*/\1/p')
+        _specs=
+        if [ -n "$_fw" ]; then
+            _specs=$(printf '%s' "$_fw" | sed 's/},{/}\n{/g' \
+                | sed -n 's/{"port":\([0-9]*\),"remote":\([0-9]*\),"name":"\([^"]*\)"}/\2:\1:\3/p' \
+                | sed 's/:$//')
+        fi
+        if [ -n "$_specs" ]; then
+            FORWARDS=$_specs
+        fi
         save_conf
-        say "已同步；服务器连接信息：$_u@$_h:${_p:-22}"
+        say "已同步：$_u@$_h:${_p:-22}；端口 $(printf '%s ' $FORWARDS)"
     else
         printf '%s\n' "$_resp"
     fi
