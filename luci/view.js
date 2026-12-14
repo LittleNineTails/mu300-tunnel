@@ -67,7 +67,7 @@ return view.extend({
 
 		var fwdCard = card('转发', [
 			el('div', { 'style': 'opacity:.6;font-size:12px;margin-bottom:8px' },
-				'设备端口 = MU300 上服务的端口；服务器端口留空就用同一个数字。'),
+				'只填 MU300 上服务的端口（例如 DSH 是 3080）。服务器内部会自动用 10000+端口，浏览器里只用 9443。'),
 			this.rowBox,
 			el('div', { 'style': 'display:flex;gap:8px;margin-top:8px;flex-wrap:wrap' }, [
 				addBtn, this.btn('保存转发', 'cbi-button-apply', function() { return self.save('fwd'); })
@@ -120,10 +120,9 @@ return view.extend({
 		var self = this;
 		var p = String(spec || '').split(':');
 		var local = inp({ 'type': 'number', 'min': '1', 'max': '65535', 'placeholder': '设备端口', 'style': 'width:8em', 'value': p[1] || p[0] || '' });
-		var remote = inp({ 'type': 'number', 'min': '1', 'max': '65535', 'placeholder': '服务器端口（可留空）', 'style': 'width:12em',
-			'value': (p[1] && p[0] !== p[1]) ? p[0] : '' });
 		var name = inp({ 'type': 'text', 'placeholder': '名字（可选）', 'style': 'width:9em', 'value': p[2] || '' });
-		var row = { local: local, remote: remote, name: name };
+		/* the server-side port is internal: 10000 + device port, unless the saved spec had another one */
+		var row = { local: local, name: name, remoteFixed: (p[1] && String(p[0]) !== String(10000 + (+p[1]))) ? p[0] : '' };
 		var del = el('button', { 'class': 'cbi-button cbi-button-remove' }, '删除');
 		del.addEventListener('click', function(ev) {
 			ev.preventDefault();
@@ -131,7 +130,7 @@ return view.extend({
 			if (i >= 0) self.rows.splice(i, 1);
 			if (row.el.parentNode) row.el.parentNode.removeChild(row.el);
 		});
-		row.el = el('div', { 'style': 'display:flex;gap:6px;align-items:center;margin:6px 0;flex-wrap:wrap' }, [ local, remote, name, del ]);
+		row.el = el('div', { 'style': 'display:flex;gap:6px;align-items:center;margin:6px 0;flex-wrap:wrap' }, [ local, name, del ]);
 		return row;
 	},
 
@@ -151,12 +150,12 @@ return view.extend({
 	collect: function() {
 		var out = [];
 		this.rows.forEach(function(row) {
-			var l = String(row.local.value).trim(), r = String(row.remote.value).trim(), n = String(row.name.value).trim();
-			if (!l && !r && !n) return;
+			var l = String(row.local.value).trim(), n = String(row.name.value).trim();
+			if (!l && !n) return;
 			if (!/^[0-9]+$/.test(l) || +l < 1 || +l > 65535) throw '设备端口要填 1-65535 的数字';
-			if (r && (!/^[0-9]+$/.test(r) || +r < 1 || +r > 65535)) throw '服务器端口要填 1-65535 的数字（或留空）';
 			if (n && !/^[A-Za-z0-9._-]{1,24}$/.test(n)) throw '名字只能用字母、数字、. _ -';
-			out.push((r || l) + ':' + l + (n ? ':' + n : ''));
+			var auto = (10000 + (+l) <= 65535) ? (10000 + (+l)) : (+l);
+			out.push((row.remoteFixed || auto) + ':' + l + (n ? ':' + n : ''));
 		});
 		if (!out.length) throw '至少填一条转发：设备端口就是 MU300 上服务的端口';
 		return out;
