@@ -1,0 +1,49 @@
+#!/bin/sh
+# hooks/unlink SYSROOT: take this module out of one system again (the tunnel extra, $DISK/extra/tunnel). mu300-extra
+# runs it when the extra is removed; it undoes hooks/link: stops and disables the service, removes the unit and its
+# wants link, and removes the command link. What the system had of its own is put back from PATH.builtin.
+# The configuration and the key ($EXTRA/tunnel.conf, $EXTRA/ssh) stay.
+set -eu
+R=${1-}
+R=${R%/}
+HERE=$(cd "$(dirname "$0")/.." && pwd)
+DISK=${MU300_DISK:-/mnt/mu300-disk}
+EXTRA=${MU300_EXTRA_DIR:-$DISK/extra/tunnel}
+
+# back PATH.builtin: the system's own file or directory that hooks/link moved aside
+back() {
+    [ -e "$1.builtin" ] || [ -L "$1.builtin" ] || return 0
+    rm -rf "$1" 2>/dev/null || true
+    mv "$1.builtin" "$1"
+}
+
+if [ -e "$R/etc/openwrt_release" ]; then
+    if [ -x "$R/etc/init.d/mu300-tunnel" ]; then
+        "$R/etc/init.d/mu300-tunnel" stop >/dev/null 2>&1 || true
+        "$R/etc/init.d/mu300-tunnel" disable >/dev/null 2>&1 || true
+    fi
+    rm -f "$R"/etc/rc.d/S*mu300-tunnel "$R"/etc/rc.d/K*mu300-tunnel
+    rm -f "$R/etc/init.d/mu300-tunnel"
+    back "$R/etc/init.d/mu300-tunnel"
+else
+    if command -v systemctl >/dev/null 2>&1 && [ -e "$R/etc/systemd/system/mu300-tunnel.service" ]; then
+        systemctl stop mu300-tunnel >/dev/null 2>&1 || true
+        systemctl disable mu300-tunnel >/dev/null 2>&1 || true
+    fi
+    rm -f "$R/etc/systemd/system/multi-user.target.wants/mu300-tunnel.service"
+    rm -f "$R/etc/systemd/system/mu300-tunnel.service"
+    back "$R/etc/systemd/system/mu300-tunnel.service"
+fi
+
+# the command: only our link into this extra goes
+if [ -L "$R/opt/mu300/bin/mu300-tunnel" ]; then
+    case $(readlink "$R/opt/mu300/bin/mu300-tunnel") in
+        "$EXTRA"/*) rm -f "$R/opt/mu300/bin/mu300-tunnel" ;;
+    esac
+fi
+back "$R/opt/mu300/bin/mu300-tunnel"
+
+if [ -z "$R" ] && command -v systemctl >/dev/null 2>&1; then
+    systemctl daemon-reload >/dev/null 2>&1 || true
+fi
+exit 0

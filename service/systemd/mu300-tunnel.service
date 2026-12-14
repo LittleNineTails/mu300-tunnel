@@ -1,0 +1,19 @@
+[Unit]
+Description=MU300 reverse SSH tunnel (mu300-tunnel)
+Documentation=https://github.com/LittleNineTails/mu300-tunnel
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/opt/mu300/bin/mu300-tunnel
+# a modem that comes and goes must not hit the start limit: the tunnel retries forever
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+ExecStart=/opt/mu300/bin/mu300-tunnel run
+Restart=on-failure
+RestartSec=10
+# each forward is one connection; a few hundred are plenty
+LimitNOFILE=4096
+
+[Install]
+WantedBy=multi-user.target

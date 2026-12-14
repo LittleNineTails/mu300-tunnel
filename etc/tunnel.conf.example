@@ -1,0 +1,23 @@
+# mu300-tunnel - a reverse SSH tunnel to a server you name
+#
+# Written by `mu300-tunnel set`; edit it and run `mu300-tunnel restart` if you like.
+# Every value is a single word (no spaces): letters, digits and . _ : + @ / - only.
+
+# 1 starts the tunnel at boot and on `mu300-tunnel on`; 0 leaves it off
+ENABLE=0
+
+# the SSH server that accepts the connection (an address or a name)
+SERVER=203.0.113.10
+SERVER_PORT=22
+USER=root
+
+# the key whose public half is in that account's authorized_keys (with permitlisten for every FORWARD below)
+IDENTITY=/mnt/mu300-disk/extra/tunnel/ssh/id_ed25519
+
+# FORWARD=REMOTE_PORT:LOCAL_PORT
+# The server listens on 127.0.0.1:REMOTE_PORT; the connection comes back to this device's 127.0.0.1:LOCAL_PORT.
+# Repeat the line for more forwards. Examples:
+#   FORWARD=13080:3080    DSH web (or any web UI) on the device, at the server's 127.0.0.1:13080
+#   FORWARD=12222:22      this device's sshd, at the server's 127.0.0.1:12222
+FORWARD=13080:3080
+FORWARD=12222:22

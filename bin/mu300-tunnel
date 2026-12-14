@@ -1,0 +1,426 @@
+#!/bin/sh
+# mu300-tunnel - a reverse SSH tunnel for the MU300 (ZTE F50 / MU300, U30 Air, V50).
+#
+# The device sits behind carrier NAT: no public address, so nothing can reach it from outside. This command keeps an
+# outbound SSH connection to a server you name and asks that server to listen on a few loopback ports; traffic to
+# those ports comes back down the tunnel to a port on this device.
+#
+#   mu300-tunnel                        the menu (mu300-toolkit's look), or the status when there is no terminal
+#   mu300-tunnel keygen                 create the key, print the line for the server's authorized_keys
+#   mu300-tunnel set --server HOST --user NAME --forward REMOTE:LOCAL [--forward ...] [--port 22] [--identity FILE]
+#   mu300-tunnel on | off | restart
+#   mu300-tunnel status                 configuration, service state, last log lines
+#   mu300-tunnel test                   connect once, hold 8 s, report whether the forwards came up
+#   mu300-tunnel show                   what to put on the server (authorized_keys line)
+#   mu300-tunnel run                    what the service starts (not for interactive use)
+#
+# Configuration and key live in the extra's own directory, so every system the extra is linked into shares them:
+#   $EXTRA/tunnel.conf      ENABLE, SERVER, SERVER_PORT, USER, IDENTITY, FORWARD lines
+#   $EXTRA/ssh/id_ed25519   the key (600), $EXTRA/ssh/known_hosts the server's host key
+set -eu
+LC_ALL=C
+
+PROG=mu300-tunnel
+SELF=$0
+while [ -L "$SELF" ]; do
+    _d=$(dirname "$SELF")
+    _l=$(readlink "$SELF")
+    case $_l in
+        /*) SELF=$_l ;;
+        *) SELF=$_d/$_l ;;
+    esac
+done
+EXTRA=$(cd "$(dirname "$SELF")/.." 2>/dev/null && pwd -P) || {
+    echo "$PROG: cannot find the extra directory around $0" >&2
+    exit 1
+}
+CONF=${MU300_TUNNEL_CONF:-$EXTRA/tunnel.conf}
+SSH_DIR=$EXTRA/ssh
+KEY=$SSH_DIR/id_ed25519
+KNOWN=$SSH_DIR/known_hosts
+SERVICE=mu300-tunnel
+
+if [ -t 1 ]; then
+    B=$(printf '\033[1m'); D=$(printf '\033[2m'); R=$(printf '\033[31m'); G=$(printf '\033[32m')
+    Y=$(printf '\033[33m'); C=$(printf '\033[36m'); N=$(printf '\033[0m')
+else
+    B= D= R= G= Y= C= N=
+fi
+
+die() { echo "$PROG: $*" >&2; exit 1; }
+say() { printf '%s\n' "$*"; }
+
+usage() {
+    cat <<'EOF'
+mu300-tunnel - reverse SSH tunnel from the MU300 to a server you name
+
+  mu300-tunnel                    the menu on a terminal, the status otherwise
+  mu300-tunnel menu
+  mu300-tunnel keygen [--force]
+  mu300-tunnel set --server HOST [--port 22] [--user NAME] [--identity FILE]
+                   --forward REMOTE_PORT:LOCAL_PORT [--forward ...]
+  mu300-tunnel on | off | restart | status | test | show
+  mu300-tunnel run
+
+The server needs an SSH account whose key carries the forwards (mu300-tunnel show prints the line):
+  restrict,port-forwarding,permitlisten="127.0.0.1:REMOTE_PORT",... ssh-ed25519 AAAA... mu300-tunnel@HOST
+Then anything on the server's 127.0.0.1:REMOTE_PORT reaches this device's 127.0.0.1:LOCAL_PORT.
+EOF
+}
+
+# ---- configuration -------------------------------------------------------------------------------------------------
+conf_get() { sed -n "s/^$1=//p" "$CONF" 2>/dev/null | tail -n1; }
+
+ENABLE=0 SERVER= SERVER_PORT=22 TUSER= IDENTITY=$KEY FORWARDS=
+load_conf() {
+    [ -f "$CONF" ] || return 0
+    _v=$(conf_get ENABLE); if [ -n "$_v" ]; then ENABLE=$_v; fi
+    _v=$(conf_get SERVER); if [ -n "$_v" ]; then SERVER=$_v; fi
+    _v=$(conf_get SERVER_PORT); if [ -n "$_v" ]; then SERVER_PORT=$_v; fi
+    _v=$(conf_get USER); if [ -n "$_v" ]; then TUSER=$_v; fi
+    _v=$(conf_get IDENTITY); if [ -n "$_v" ]; then IDENTITY=$_v; fi
+    FORWARDS=$(sed -n 's/^FORWARD=//p' "$CONF" 2>/dev/null || true)
+    return 0
+}
+
+save_conf() {
+    mkdir -p "$(dirname "$CONF")"
+    {
+        echo "ENABLE=$ENABLE"
+        echo "SERVER=$SERVER"
+        echo "SERVER_PORT=$SERVER_PORT"
+        echo "USER=$TUSER"
+        echo "IDENTITY=$IDENTITY"
+        if [ -n "$FORWARDS" ]; then
+            printf '%s\n' "$FORWARDS" | while IFS= read -r _f; do
+                [ -z "$_f" ] || echo "FORWARD=$_f"
+            done
+        fi
+    } > "$CONF.new.$$"
+    chmod 600 "$CONF.new.$$"
+    mv -f "$CONF.new.$$" "$CONF"
+}
+
+# a value of a KEY=VALUE line: letters, digits and . _ : + @ / - only
+no_bad_chars() {
+    case $1 in
+        *[!A-Za-z0-9._:+@/-]*) die "$2: use letters, digits and . _ : + @ / - only (got '$1')" ;;
+    esac
+    return 0
+}
+
+valid_port() {
+    case $1 in
+        ''|*[!0-9]*) return 1 ;;
+    esac
+    [ "$1" -ge 1 ] && [ "$1" -le 65535 ]
+}
+
+valid_forward() { # REMOTE:LOCAL
+    _r=${1%%:*}
+    _l=${1#*:}
+    [ "$_r" != "$1" ] || return 1
+    case $_l in *:*) return 1 ;; esac
+    valid_port "$_r" && valid_port "$_l"
+}
+
+# ---- the ssh command line ------------------------------------------------------------------------------------------
+is_openssh() { ssh -V 2>&1 | grep -q OpenSSH; }
+
+ARGV=
+build_argv() {
+    ARGV="-N -T"
+    if is_openssh; then
+        ARGV="$ARGV -i $IDENTITY -p $SERVER_PORT"
+        ARGV="$ARGV -o IdentitiesOnly=yes -o BatchMode=yes -o ExitOnForwardFailure=yes"
+        ARGV="$ARGV -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o TCPKeepAlive=yes"
+        ARGV="$ARGV -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=$KNOWN"
+        ARGV="$ARGV -o ConnectTimeout=15"
+    else
+        # dropbear's client: -y takes the host key, -K keepalive in seconds
+        ARGV="$ARGV -y -K 30 -i $IDENTITY -p $SERVER_PORT"
+    fi
+    for _f in $FORWARDS; do
+        ARGV="$ARGV -R 127.0.0.1:${_f%%:*}:127.0.0.1:${_f#*:}"
+    done
+    ARGV="$ARGV $TUSER@$SERVER"
+}
+
+# ---- commands -----------------------------------------------------------------------------------------------------
+cmd_keygen() {
+    _force=0
+    if [ "${1:-}" = "--force" ]; then _force=1; fi
+    mkdir -p "$SSH_DIR"
+    chmod 700 "$SSH_DIR"
+    if [ -f "$KEY" ] && [ "$_force" != 1 ]; then
+        say "identity already there: $KEY"
+    else
+        command -v ssh-keygen >/dev/null 2>&1 || die "ssh-keygen is not on this system (openssh-client)"
+        rm -f "$KEY" "$KEY.pub"
+        ssh-keygen -q -t ed25519 -N '' -C "mu300-tunnel@$(hostname 2>/dev/null || echo mu300)" -f "$KEY"
+        chmod 600 "$KEY" "$KEY.pub"
+        say "created $KEY"
+    fi
+    cmd_show
+}
+
+cmd_show() {
+    [ -f "$KEY.pub" ] || die "no key yet: mu300-tunnel keygen"
+    load_conf
+    _opts=restrict,port-forwarding
+    _any=0
+    for _f in $FORWARDS; do
+        _opts="$_opts,permitlisten=\"127.0.0.1:${_f%%:*}\""
+        _any=1
+    done
+    [ "$_any" = 1 ] || _opts="$_opts,permitlisten=\"127.0.0.1:8080\""
+    say ""
+    say "Add this line to the server account's ~/.ssh/authorized_keys (one line):"
+    say ""
+    say "  $_opts $(cat "$KEY.pub")"
+    say ""
+    say "Then anything on the server's 127.0.0.1:<remote port> reaches this device's 127.0.0.1:<local port>."
+}
+
+cmd_set() {
+    load_conf
+    [ $# -gt 0 ] || die "set: nothing to change (see mu300-tunnel help)"
+    _forwards=
+    while [ $# -gt 0 ]; do
+        case $1 in
+            --server) [ $# -ge 2 ] || die "--server needs a value"; no_bad_chars "$2" "--server"; SERVER=$2; shift 2 ;;
+            --port) [ $# -ge 2 ] || die "--port needs a value"; valid_port "$2" || die "--port: 1-65535"; SERVER_PORT=$2; shift 2 ;;
+            --user) [ $# -ge 2 ] || die "--user needs a value"; no_bad_chars "$2" "--user"; TUSER=$2; shift 2 ;;
+            --identity) [ $# -ge 2 ] || die "--identity needs a value"; no_bad_chars "$2" "--identity"; IDENTITY=$2; shift 2 ;;
+            --forward)
+                [ $# -ge 2 ] || die "--forward needs REMOTE:LOCAL"
+                valid_forward "$2" || die "--forward: REMOTE_PORT:LOCAL_PORT, ports 1-65535 (got '$2')"
+                _forwards=$_forwards${_forwards:+
+}$2
+                shift 2 ;;
+            --clear-forwards) _forwards=; shift ;;
+            *) die "set: unknown option '$1'" ;;
+        esac
+    done
+    if [ -n "$_forwards" ]; then FORWARDS=$_forwards; fi
+    [ -n "$SERVER" ] || die "set: --server is required"
+    [ -n "$TUSER" ] || TUSER=root
+    [ -n "$FORWARDS" ] || die "set: at least one --forward REMOTE:LOCAL is required"
+    save_conf
+    say "configuration saved to $CONF"
+    sed 's/^/  /' "$CONF"
+    [ -f "$IDENTITY" ] || say "  (no key yet: mu300-tunnel keygen)"
+}
+
+svc_active() {
+    if command -v systemctl >/dev/null 2>&1 && [ -e /etc/systemd/system/$SERVICE.service ]; then
+        systemctl is-active --quiet "$SERVICE" 2>/dev/null
+    elif [ -x /etc/init.d/$SERVICE ]; then
+        /etc/init.d/$SERVICE running >/dev/null 2>&1
+    else
+        return 1
+    fi
+}
+
+svc_start() {
+    if command -v systemctl >/dev/null 2>&1 && [ -e /etc/systemd/system/$SERVICE.service ]; then
+        systemctl daemon-reload >/dev/null 2>&1 || true
+        systemctl enable "$SERVICE" >/dev/null 2>&1 || true
+        systemctl start "$SERVICE"
+    elif [ -x /etc/init.d/$SERVICE ]; then
+        /etc/init.d/$SERVICE enable >/dev/null 2>&1 || true
+        /etc/init.d/$SERVICE start
+    else
+        die "the service is not installed: run 'mu300-extra link' in the tunnel extra's directory, or reinstall the extra"
+    fi
+}
+
+svc_stop() {
+    if command -v systemctl >/dev/null 2>&1 && [ -e /etc/systemd/system/$SERVICE.service ]; then
+        systemctl stop "$SERVICE" 2>/dev/null || true
+        systemctl disable "$SERVICE" >/dev/null 2>&1 || true
+    elif [ -x /etc/init.d/$SERVICE ]; then
+        /etc/init.d/$SERVICE stop 2>/dev/null || true
+        /etc/init.d/$SERVICE disable >/dev/null 2>&1 || true
+    fi
+}
+
+cmd_on() {
+    load_conf
+    ENABLE=1
+    save_conf
+    [ -f "$IDENTITY" ] || die "no key yet: mu300-tunnel keygen"
+    svc_start
+    say "mu300-tunnel is on"
+}
+
+cmd_off() {
+    load_conf
+    ENABLE=0
+    save_conf
+    svc_stop
+    say "mu300-tunnel is off"
+}
+
+cmd_restart() {
+    svc_stop
+    svc_start
+    say "restarted"
+}
+
+cmd_status() {
+    load_conf
+    say "configuration  $CONF"
+    say "  enabled      $ENABLE"
+    say "  server       ${SERVER:-<not set>} port ${SERVER_PORT}${TUSER:+ as $TUSER}"
+    if [ -f "$IDENTITY" ]; then _k='(present)'; else _k='(missing)'; fi
+    say "  identity     $IDENTITY $_k"
+    if [ -n "$FORWARDS" ]; then
+        say "  forwards     (server 127.0.0.1:REMOTE -> device 127.0.0.1:LOCAL)"
+        for _f in $FORWARDS; do say "               ${_f%%:*} -> ${_f#*:}"; done
+    else
+        say "  forwards     <none>"
+    fi
+    if svc_active; then say "  service      active"; else say "  service      not running"; fi
+    say ""
+    cmd_logs 8
+}
+
+cmd_logs() {
+    _n=${1:-20}
+    if command -v journalctl >/dev/null 2>&1; then
+        journalctl -u "$SERVICE" -n "$_n" --no-pager 2>/dev/null || true
+    elif command -v logread >/dev/null 2>&1; then
+        logread 2>/dev/null | grep -i "$SERVICE" | tail -n "$_n" || true
+    fi
+}
+
+cmd_test() {
+    load_conf
+    [ -n "$SERVER" ] || die "no server configured: mu300-tunnel set ..."
+    [ -f "$IDENTITY" ] || die "no key: mu300-tunnel keygen"
+    build_argv
+    set -- $ARGV
+    say "connecting to $TUSER@$SERVER:$SERVER_PORT ..."
+    ssh "$@" >/dev/null 2>&1 &
+    _pid=$!
+    sleep 8
+    if kill -0 "$_pid" 2>/dev/null; then
+        kill "$_pid" 2>/dev/null || true
+        wait "$_pid" 2>/dev/null || true
+        say "OK: the tunnel held for 8 s, so authentication and every forward were accepted"
+        return 0
+    fi
+    wait "$_pid" 2>/dev/null || true
+    say "FAILED: the connection or a forward was refused (mu300-tunnel status shows the log)"
+    return 1
+}
+
+cmd_run() {
+    load_conf
+    [ "$ENABLE" = 1 ] || { say "mu300-tunnel is off (ENABLE=0 in $CONF)"; exit 0; }
+    [ -n "$SERVER" ] || die "no server configured"
+    [ -f "$IDENTITY" ] || die "no key: mu300-tunnel keygen"
+    build_argv
+    set -- $ARGV
+    exec ssh "$@"
+}
+
+# ---- the menu (the same look as mu300-toolkit: colors, title bar, numbered items, Press Enter) ---------------------
+pause() { printf '\n%sPress Enter to continue%s' "$D" "$N"; read -r _ || true; }
+title() { printf '\033[H\033[2J%s mu300-tunnel %s %s%s\n\n' "$B$C" "$N$B" "$1" "$N"; }
+
+menu_edit() {
+    load_conf
+    title "Server and forwards"
+    printf '  server      %s\n  ssh port    %s\n  user        %s\n  key         %s\n  forwards    %s\n\n' \
+        "${SERVER:-<not set>}" "$SERVER_PORT" "${TUSER:-<not set>}" "$IDENTITY" "$(printf '%s ' $FORWARDS)"
+    printf '  %sLeave a line empty to keep its value.%s\n\n' "$D" "$N"
+    printf '  server [%s]: ' "${SERVER:-}"
+    read -r _v || _v=
+    if [ -n "$_v" ]; then SERVER=$_v; fi
+    printf '  ssh port [%s]: ' "$SERVER_PORT"
+    read -r _v || _v=
+    if [ -n "$_v" ]; then SERVER_PORT=$_v; fi
+    printf '  user [%s]: ' "${TUSER:-}"
+    read -r _v || _v=
+    if [ -n "$_v" ]; then TUSER=$_v; fi
+    printf '  forwards (space separated REMOTE:LOCAL) [%s]: ' "$(printf '%s ' $FORWARDS)"
+    read -r _v || _v=
+    _fw=$FORWARDS
+    if [ -n "$_v" ]; then _fw=$_v; fi
+    printf '\n'
+    set -- --server "$SERVER" --port "$SERVER_PORT" --user "$TUSER"
+    for _f in $_fw; do set -- "$@" --forward "$_f"; done
+    cmd_set "$@"
+    pause
+}
+
+menu_key() {
+    title "Key and the server line"
+    cmd_keygen
+    pause
+}
+
+menu() {
+    while :; do
+        load_conf
+        title "Tunnel"
+        if [ "$ENABLE" = 1 ]; then _st="${G}on${N}"; else _st="${Y}off${N}"; fi
+        if svc_active; then _sv="${G}active${N}"; else _sv="${Y}not running${N}"; fi
+        printf '  switch      %s\n  service     %s\n  server      %s\n  forwards    %s\n' \
+            "$_st" "$_sv" "${SERVER:-<not set>}${TUSER:+ (as $TUSER)}" "$(printf '%s ' $FORWARDS)"
+        printf '\n'
+        printf '  %s 1%s  Status\n' "$C" "$N"
+        printf '  %s 2%s  Turn on\n' "$C" "$N"
+        printf '  %s 3%s  Turn off\n' "$C" "$N"
+        printf '  %s 4%s  Restart\n' "$C" "$N"
+        printf '  %s 5%s  Server and forwards\n' "$C" "$N"
+        printf '  %s 6%s  Key and the server line\n' "$C" "$N"
+        printf '  %s 7%s  Test the connection\n' "$C" "$N"
+        printf '  %s 8%s  Log\n' "$C" "$N"
+        printf '\n  %s 0%s  Exit\n\n  > ' "$C" "$N"
+        read -r _c || return 0
+        case $_c in
+            1) title "Status"; cmd_status; pause ;;
+            2) cmd_on; pause ;;
+            3) cmd_off; pause ;;
+            4) cmd_restart; pause ;;
+            5) menu_edit ;;
+            6) menu_key ;;
+            7) title "Test"; cmd_test || true; pause ;;
+            8) title "Log"; cmd_logs 40; pause ;;
+            0|'') return 0 ;;
+            *) ;;
+        esac
+    done
+}
+
+cmd_menu() {
+    if [ -t 0 ] && [ -t 1 ]; then
+        menu
+    else
+        say "mu300-tunnel: the menu needs a terminal; use 'mu300-tunnel status' or one of its commands"
+        exit 1
+    fi
+}
+
+# ---- main -----------------------------------------------------------------------------------------------------------
+_cmd=${1:-}
+if [ $# -gt 0 ]; then shift; fi
+case ${_cmd:-auto} in
+    auto) if [ -t 0 ] && [ -t 1 ]; then menu; else cmd_status; fi ;;
+    menu) cmd_menu ;;
+    keygen) cmd_keygen "$@" ;;
+    show) cmd_show ;;
+    set) cmd_set "$@" ;;
+    on) cmd_on ;;
+    off) cmd_off ;;
+    restart) cmd_restart ;;
+    status) cmd_status ;;
+    test) cmd_test ;;
+    logs) cmd_logs "$@" ;;
+    run) cmd_run ;;
+    -h|--help|help) usage ;;
+    *) usage >&2; exit 2 ;;
+esac

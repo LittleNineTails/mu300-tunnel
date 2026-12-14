@@ -1,0 +1,19 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: shell syntax
+        run: |
+          for f in bin/mu300-tunnel hooks/link hooks/unlink install.sh tools/make-module.sh tests/test_module.sh service/procd/mu300-tunnel server/install-server.sh; do
+            sh -n "$f"
+          done
+      - name: module tests
+        run: sh tests/test_module.sh

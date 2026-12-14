@@ -1,0 +1,86 @@
+#!/bin/sh
+# hooks/link SYSROOT: make one system use this module (the tunnel extra, $DISK/extra/tunnel). mu300-extra runs it
+# after an install for every installed system and at every boot for the running one; mu300-update runs it for the
+# new systems before the reboot. SYSROOT "" is the running system, else the root of another one ($DISK/ubuntu, ...).
+#
+#   SYSROOT/opt/mu300/bin/mu300-tunnel -> the extra's bin/mu300-tunnel
+#   Ubuntu (systemd): SYSROOT/etc/systemd/system/mu300-tunnel.service, enabled in multi-user.target.wants while the
+#   tunnel is wanted (ENABLE=1 in $EXTRA/tunnel.conf)
+#   OpenWrt: SYSROOT/etc/init.d/mu300-tunnel and its /etc/rc.d link, the same way
+#
+# Running it again changes nothing. mu300-extra and mu300-update run it as MU300_DISK=DISK MU300_EXTRA_DIR=DISK/extra/tunnel.
+set -eu
+R=${1-}
+R=${R%/}
+HERE=$(cd "$(dirname "$0")/.." && pwd)
+DISK=${MU300_DISK:-/mnt/mu300-disk}
+EXTRA=${MU300_EXTRA_DIR:-$DISK/extra/tunnel}
+LIVE=${MU300_TUNNEL_LIVE:-}
+if [ -z "$LIVE" ]; then
+    if [ -n "$R" ]; then LIVE=0; else LIVE=1; fi
+fi
+
+[ -x "$HERE/bin/mu300-tunnel" ] || { echo "hooks/link: $HERE is not the tunnel module" >&2; exit 1; }
+
+# the tunnel is on in this system: ENABLE=1 in the extra's tunnel.conf
+wanted() { grep -q '^ENABLE=1' "$EXTRA/tunnel.conf" 2>/dev/null; }
+
+# a file or directory there that is not a link moves to PATH.builtin (PATH.builtin.N when that is taken)
+aside() {
+    [ -e "$1" ] && [ ! -L "$1" ] || return 0
+    _to=$1.builtin; _n=1
+    while [ -e "$_to" ] || [ -L "$_to" ]; do _to=$1.builtin.$_n; _n=$((_n + 1)); done
+    mv "$1" "$_to"
+    echo "kept the system's own ${1#"$R"} as ${_to#"$R"}"
+}
+
+# put SRC DST MODE: SRC copied to DST through a temporary file next to it, renamed over it
+put() {
+    if [ -n "$first" ] && [ -e "$2" ] && ! cmp -s "$1" "$2"; then aside "$2"; fi
+    [ ! -L "$2" ] || rm -f "$2"
+    cp "$1" "$2.new.$$" && chmod "$3" "$2.new.$$" && mv -f "$2.new.$$" "$2" || { rm -f "$2.new.$$"; return 1; }
+}
+
+# link TARGET PATH: PATH a symlink to TARGET, the system's own file or directory there moved aside first
+link() {
+    aside "$2"
+    if [ "$(readlink "$2" 2>/dev/null)" != "$1" ]; then ln -sfn "$1" "$2"; fi
+}
+
+# the system has not been linked yet (no link at its mu300-tunnel): what is there is its own
+first=
+[ -L "$R/opt/mu300/bin/mu300-tunnel" ] || first=1
+mkdir -p "$R/opt/mu300/bin"
+
+if [ -e "$R/etc/openwrt_release" ]; then
+    mkdir -p "$R/etc/init.d" "$R/etc/rc.d"
+    put "$HERE/service/procd/mu300-tunnel" "$R/etc/init.d/mu300-tunnel" 755
+    start=$(sed -n 's/^START=\([0-9][0-9]*\)$/\1/p' "$HERE/service/procd/mu300-tunnel" | head -n1)
+    if wanted && ! ls "$R"/etc/rc.d/S*mu300-tunnel >/dev/null 2>&1; then
+        ln -s ../init.d/mu300-tunnel "$R/etc/rc.d/S${start:-95}mu300-tunnel"
+    fi
+else
+    mkdir -p "$R/etc/systemd/system"
+    put "$HERE/service/systemd/mu300-tunnel.service" "$R/etc/systemd/system/mu300-tunnel.service" 644
+    w=$R/etc/systemd/system/multi-user.target.wants
+    if wanted && [ ! -L "$w/mu300-tunnel.service" ]; then
+        mkdir -p "$w"
+        ln -sfn /etc/systemd/system/mu300-tunnel.service "$w/mu300-tunnel.service"
+    fi
+fi
+link "$EXTRA/bin/mu300-tunnel" "$R/opt/mu300/bin/mu300-tunnel"
+
+if [ "$LIVE" = 1 ]; then
+    if [ -e "$R/etc/openwrt_release" ]; then
+        if wanted && ! "$R/etc/init.d/mu300-tunnel" running >/dev/null 2>&1; then
+            "$R/etc/init.d/mu300-tunnel" start >/dev/null 2>&1 || echo "could not start the mu300-tunnel service" >&2
+        fi
+    elif command -v systemctl >/dev/null 2>&1; then
+        systemctl daemon-reload >/dev/null 2>&1 || true
+        # --no-block: at boot this runs from a unit the tunnel may be ordered after
+        if wanted && ! systemctl is-active --quiet mu300-tunnel 2>/dev/null; then
+            systemctl --no-block start mu300-tunnel >/dev/null 2>&1 || echo "could not start the mu300-tunnel service" >&2
+        fi
+    fi
+fi
+exit 0

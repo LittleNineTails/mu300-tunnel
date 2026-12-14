@@ -1,0 +1,29 @@
+name: release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: test
+        run: sh tests/test_module.sh
+      - name: build
+        env:
+          SOURCE_DATE_EPOCH: ${{ github.event.repository.pushed_at }}
+        run: sh tools/make-module.sh dist "${GITHUB_REF_NAME}"
+      - name: release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/mu300-linux-tunnel.tar.gz
+            dist/tunnel.tar.gz
+            dist/SHA256SUMS
+            dist/VERSIONS
+          generate_release_notes: true
