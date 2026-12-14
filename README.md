@@ -115,6 +115,27 @@ ssh -p 12222 root@127.0.0.1            # 设备的 sshd
     `mu300-tunnel` 正好匹配）；
   * Ubuntu 上的 `mu300-toolkit` 用的是固定的服务名单，隧道不在其中，用 `mu300-tunnel` 自己的菜单管理。
 
+## OpenWrt 面板里的管理页（LuCI）
+
+模块在 OpenWrt 上会在 LuCI 的**服务**组里加一个「SSH 隧道」页面（就是 `192.168.78.1` 那个面板），
+和「DeepSeek Harness」「MU300 蓝牙」并列：
+
+- 状态：开关、服务是否运行、密钥是否生成、公钥（含 `permitlisten` 的整行，直接复制去服务器）
+- 设置：服务器、SSH 端口、账号、转发（`服务器端口:设备端口`，空格分隔）
+- 按钮：保存、启用、停用、重启、测试连接、生成密钥、刷新日志
+
+实现是 LuCI 的标准三件套：`luci/menu.json`（菜单项）、`luci/view.js`（页面）、`luci/rpcd`（rpcd 对象
+`mu300tunnel`，只调用 `/opt/mu300/bin/mu300-tunnel`），再加一个 ACL 文件。`hooks/link` 在 OpenWrt 上把它们
+装进系统、清掉 LuCI 的 `/tmp/luci-*` 缓存并 `reload` rpcd；`hooks/unlink` 再删掉。
+Ubuntu 没有 LuCI，这一页只在 OpenWrt 上出现。
+
+装完看不到这一页时：
+
+```sh
+sudo mu300-extra link          # 重新链接（会重装 LuCI 文件和缓存）
+# 或者直接重启设备；浏览器再强制刷新一次
+```
+
 ## 服务器地址由你填
 
 模块里没有任何预置地址：唯一的来源是 `--server`（或菜单里的“Server and forwards”），配置文件初始为空。

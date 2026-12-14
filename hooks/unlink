@@ -25,6 +25,12 @@ if [ -e "$R/etc/openwrt_release" ]; then
     rm -f "$R"/etc/rc.d/S*mu300-tunnel "$R"/etc/rc.d/K*mu300-tunnel
     rm -f "$R/etc/init.d/mu300-tunnel"
     back "$R/etc/init.d/mu300-tunnel"
+    # the LuCI page and its rpcd backend
+    rm -f "$R/usr/share/luci/menu.d/luci-app-mu300-tunnel.json"
+    rm -f "$R/www/luci-static/resources/view/mu300/tunnel.js"
+    rm -f "$R/usr/libexec/rpcd/mu300tunnel"
+    rm -f "$R/usr/share/rpcd/acl.d/luci-app-mu300-tunnel.json"
+    rm -rf /tmp/luci-indexcache* /tmp/luci-modulecache 2>/dev/null || true
 else
     if command -v systemctl >/dev/null 2>&1 && [ -e "$R/etc/systemd/system/mu300-tunnel.service" ]; then
         systemctl stop mu300-tunnel >/dev/null 2>&1 || true

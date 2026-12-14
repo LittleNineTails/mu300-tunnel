@@ -1,0 +1,60 @@
+#!/bin/sh
+# rpcd backend of the mu300-tunnel LuCI page. It only runs /opt/mu300/bin/mu300-tunnel and returns its JSON, so the
+# page and the command line share one configuration and one service.
+[ -r /usr/share/libubox/jshn.sh ] && . /usr/share/libubox/jshn.sh
+
+TUN=${MU300_TUNNEL_BIN:-/opt/mu300/bin/mu300-tunnel}
+
+status() {
+    if [ -x "$TUN" ]; then
+        "$TUN" json 2>/dev/null || echo '{}'
+    else
+        echo '{}'
+    fi
+}
+
+case "$1" in
+    list)
+        printf '%s\n' '{"status":{},"log":{},"set":{},"on":{},"off":{},"restart":{},"test":{},"keygen":{}}'
+        ;;
+    call)
+        read -r _method
+        _args=$(cat)
+        case "$_method" in
+            status) status ;;
+            on)      "$TUN" on >/dev/null 2>&1; status ;;
+            off)     "$TUN" off >/dev/null 2>&1; status ;;
+            restart) "$TUN" restart >/dev/null 2>&1; status ;;
+            keygen)  "$TUN" keygen --force >/dev/null 2>&1; status ;;
+            test)
+                if "$TUN" test >/dev/null 2>&1; then printf '%s\n' '{"ok":1}'; else printf '%s\n' '{"ok":0}'; fi
+                ;;
+            log)
+                _l=$(logread 2>/dev/null | grep -i 'mu300-tunnel' | tail -n 40)
+                printf '{"log":"%s"}\n' "$(printf '%s' "$_l" | sed 's/\\/\\\\/g; s/"/\\"/g' | tr '\n' '\001' | sed 's/\x01/\\n/g')"
+                ;;
+            set)
+                [ -n "$_args" ] && { json_load "$_args" 2>/dev/null || true; }
+                json_get_var _srv server
+                json_get_var _port port
+                json_get_var _usr user
+                json_get_var _fwd forwards
+                set -- set --server "$_srv"
+                [ -n "$_port" ] && set -- "$@" --port "$_port"
+                [ -n "$_usr" ] && set -- "$@" --user "$_usr"
+                _ifs=$IFS
+                IFS=' '
+                for _f in $_fwd; do
+                    [ -n "$_f" ] && set -- "$@" --forward "$_f"
+                done
+                IFS=$_ifs
+                if ! _out=$("$TUN" "$@" 2>&1); then
+                    printf '{"error":"%s"}\n' "$(printf '%s' "$_out" | tail -n1 | sed 's/\\/\\\\/g; s/"/\\"/g')"
+                else
+                    status
+                fi
+                ;;
+            *) echo '{}' ;;
+        esac
+        ;;
+esac

@@ -37,6 +37,10 @@ with tarfile.open(p) as t:
         data = t.extractfile(path).read()
         assert hashlib.sha256(data).hexdigest() == h, path
     assert any(m.startswith('./bin/') for m in members)
+    for m in ('./luci/menu.json', './luci/view.js', './luci/rpcd', './luci/acl.json'):
+        assert m in members, m
+    assert t.getmember('./luci/rpcd').mode & 0o111, 'luci/rpcd must be executable'
+    assert t.getmember('./luci/view.js').mode & 0o111 == 0
 print('archive checks passed')
 PY
 ok "archive passes mu300-extra's entry, name, release and manifest rules"
@@ -76,6 +80,16 @@ grep -qx '127.0.0.1:12222:127.0.0.1:22' "$tmp/args" || fail "second -R missing"
 grep -qx 'tunnel@203.0.113.10' "$tmp/args" || fail "destination missing"
 grep -qx 'ExitOnForwardFailure=yes' "$tmp/args" || fail "ExitOnForwardFailure missing"
 ok "run builds the OpenSSH tunnel command"
+
+# the JSON the LuCI page and rpcd read
+STATUS_JSON=$(sh "$X/bin/mu300-tunnel" json)
+python3 -c '
+import json, sys
+d = json.loads(sys.argv[1])
+assert d["server"] == "203.0.113.10" and d["forwards"] == ["13080:3080", "12222:22"], d
+assert d["enabled"] == 1 and d["identity_exists"] == 1
+' "$STATUS_JSON" || fail "json output: $STATUS_JSON"
+ok "json gives the page its state"
 
 sh -n "$TOP/server/install-server.sh" || fail "server/install-server.sh syntax"
 if sh "$X/bin/mu300-tunnel" menu </dev/null >/dev/null 2>&1; then fail "menu ran without a terminal"; fi

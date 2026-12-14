@@ -55,6 +55,13 @@ mkdir -p "$R/opt/mu300/bin"
 if [ -e "$R/etc/openwrt_release" ]; then
     mkdir -p "$R/etc/init.d" "$R/etc/rc.d"
     put "$HERE/service/procd/mu300-tunnel" "$R/etc/init.d/mu300-tunnel" 755
+    # the LuCI page under Services: menu entry, view, rpcd backend and its ACL
+    mkdir -p "$R/usr/share/luci/menu.d" "$R/www/luci-static/resources/view/mu300" \
+        "$R/usr/libexec/rpcd" "$R/usr/share/rpcd/acl.d"
+    put "$HERE/luci/menu.json" "$R/usr/share/luci/menu.d/luci-app-mu300-tunnel.json" 644
+    put "$HERE/luci/view.js" "$R/www/luci-static/resources/view/mu300/tunnel.js" 644
+    put "$HERE/luci/rpcd" "$R/usr/libexec/rpcd/mu300tunnel" 755
+    put "$HERE/luci/acl.json" "$R/usr/share/rpcd/acl.d/luci-app-mu300-tunnel.json" 644
     start=$(sed -n 's/^START=\([0-9][0-9]*\)$/\1/p' "$HERE/service/procd/mu300-tunnel" | head -n1)
     if wanted && ! ls "$R"/etc/rc.d/S*mu300-tunnel >/dev/null 2>&1; then
         ln -s ../init.d/mu300-tunnel "$R/etc/rc.d/S${start:-95}mu300-tunnel"
@@ -75,6 +82,10 @@ if [ "$LIVE" = 1 ]; then
         if wanted && ! "$R/etc/init.d/mu300-tunnel" running >/dev/null 2>&1; then
             "$R/etc/init.d/mu300-tunnel" start >/dev/null 2>&1 || echo "could not start the mu300-tunnel service" >&2
         fi
+        # LuCI builds its menu and view index once per boot (or when these caches are gone): drop them, and let
+        # rpcd pick up the new object
+        rm -rf /tmp/luci-indexcache* /tmp/luci-modulecache 2>/dev/null || true
+        [ ! -x /etc/init.d/rpcd ] || /etc/init.d/rpcd reload >/dev/null 2>&1 || true
     elif command -v systemctl >/dev/null 2>&1; then
         systemctl daemon-reload >/dev/null 2>&1 || true
         # --no-block: at boot this runs from a unit the tunnel may be ordered after

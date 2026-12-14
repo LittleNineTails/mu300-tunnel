@@ -1,0 +1,15 @@
+{
+	"luci-app-mu300-tunnel": {
+		"description": "SSH 隧道（mu300-tunnel）",
+		"read": {
+			"ubus": {
+				"mu300tunnel": [ "status", "log" ]
+			}
+		},
+		"write": {
+			"ubus": {
+				"mu300tunnel": [ "set", "on", "off", "restart", "test", "keygen" ]
+			}
+		}
+	}
+}

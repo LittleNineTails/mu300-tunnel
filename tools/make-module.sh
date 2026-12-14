@@ -20,13 +20,14 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
 S=$tmp/stage
-mkdir -p "$S/bin" "$S/hooks" "$S/service/systemd" "$S/service/procd" "$S/etc"
+mkdir -p "$S/bin" "$S/hooks" "$S/service/systemd" "$S/service/procd" "$S/etc" "$S/luci"
 cp "$TOP/bin/mu300-tunnel" "$S/bin/"
 cp "$TOP/hooks/link" "$S/hooks/link"
 cp "$TOP/hooks/unlink" "$S/hooks/unlink"
 cp "$TOP/service/systemd/mu300-tunnel.service" "$S/service/systemd/"
 cp "$TOP/service/procd/mu300-tunnel" "$S/service/procd/"
 cp "$TOP/etc/tunnel.conf.example" "$S/etc/"
+cp "$TOP/luci/menu.json" "$TOP/luci/view.js" "$TOP/luci/rpcd" "$TOP/luci/acl.json" "$S/luci/"
 cp "$TOP/install.sh" "$S/install.sh"
 printf '%s\n' "$TAG" > "$S/release"
 printf '%s\n' tunnel > "$S/name"
@@ -43,7 +44,7 @@ src, out, mtime = sys.argv[1], sys.argv[2], int(sys.argv[3] or 0)
 # mu300-update's MODULE_ENTRY: ./name, at most four levels, names of [A-Za-z0-9_+-][A-Za-z0-9._+-]*
 SEG = r'[A-Za-z0-9_+-][A-Za-z0-9._+-]*'
 ENTRY = re.compile(r'^\./(%s)(/%s){0,3}$' % (SEG, SEG))
-EXEC = ('bin/', 'hooks/', 'install.sh')
+EXEC = ('bin/', 'hooks/', 'install.sh', 'luci/rpcd')
 
 files = []
 for d, ds, fs in os.walk(src):

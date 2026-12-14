@@ -59,7 +59,7 @@ mu300-tunnel - reverse SSH tunnel from the MU300 to a server you name
   mu300-tunnel keygen [--force]
   mu300-tunnel set --server HOST [--port 22] [--user NAME] [--identity FILE]
                    --forward REMOTE_PORT:LOCAL_PORT [--forward ...]
-  mu300-tunnel on | off | restart | status | test | show
+  mu300-tunnel on | off | restart | status | test | show | json
   mu300-tunnel run
 
 The server needs an SSH account whose key carries the forwards (mu300-tunnel show prints the line):
@@ -295,6 +295,25 @@ cmd_logs() {
     fi
 }
 
+json_esc() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
+
+cmd_json() {
+    load_conf
+    _svc=inactive
+    if svc_active; then _svc=active; fi
+    _id=0
+    if [ -f "$IDENTITY" ]; then _id=1; fi
+    _pk=
+    if [ -f "$KEY.pub" ]; then _pk=$(cat "$KEY.pub"); fi
+    _fw=
+    for _f in $FORWARDS; do _fw="$_fw${_fw:+,}\"$(json_esc "$_f")\""; done
+    _en=0
+    if [ "$ENABLE" = 1 ]; then _en=1; fi
+    printf '{"enabled":%s,"server":"%s","port":%s,"user":"%s","identity":"%s","identity_exists":%s,"forwards":[%s],"service":"%s","pubkey":"%s"}\n' \
+        "$_en" "$(json_esc "$SERVER")" "$SERVER_PORT" "$(json_esc "$TUSER")" "$(json_esc "$IDENTITY")" \
+        "$_id" "$_fw" "$_svc" "$(json_esc "$_pk")"
+}
+
 cmd_test() {
     load_conf
     [ -n "$SERVER" ] || die "no server configured: mu300-tunnel set ..."
@@ -418,6 +437,7 @@ case ${_cmd:-auto} in
     off) cmd_off ;;
     restart) cmd_restart ;;
     status) cmd_status ;;
+    json) cmd_json ;;
     test) cmd_test ;;
     logs) cmd_logs "$@" ;;
     run) cmd_run ;;

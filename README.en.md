@@ -117,6 +117,9 @@ ssh -p 12222 root@127.0.0.1            # the device's sshd
 * **The menu.** Run `mu300-tunnel` on a terminal and it draws the same kind of screen as `mu300-toolkit` — the same
   colours, title bar, numbered items and "Press Enter" — with the status, the on/off switch, restart, server and
   forwards editing, the key and the line for the server, a connection test and the log.
+* **OpenWrt panel.** On OpenWrt the module adds an **SSH tunnel** page under **Services** in LuCI (menu entry,
+  view, an rpcd object `mu300tunnel` and its ACL, installed by `hooks/link`): status, the on/off switch, server and
+  forwards, test, keygen and the log. Ubuntu has no LuCI, so the page is OpenWrt only.
 * **The service pages.** The unit is a normal system service, so it shows up where the system lists them:
   * Ubuntu with the `panel` extra: **Cockpit → Services** (start/stop/restart, enable at boot);
   * OpenWrt: **LuCI → System → Startup**, and `mu300-toolkit`'s **Services** page (it lists `/etc/init.d/mu300-*`,
