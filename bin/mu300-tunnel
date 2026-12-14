@@ -71,7 +71,7 @@ EOF
 # ---- configuration -------------------------------------------------------------------------------------------------
 conf_get() { sed -n "s/^$1=//p" "$CONF" 2>/dev/null | tail -n1; }
 
-ENABLE=0 SERVER= SERVER_PORT=22 TUSER= IDENTITY=$KEY FORWARDS= SYNC_URL= SYNC_TOKEN=
+ENABLE=0 SERVER= SERVER_PORT=22 TUSER= IDENTITY=$KEY FORWARDS= SYNC_URL= SYNC_TOKEN= LOCAL_HOST=127.0.0.1
 load_conf() {
     [ -f "$CONF" ] || return 0
     _v=$(conf_get ENABLE); if [ -n "$_v" ]; then ENABLE=$_v; fi
@@ -81,6 +81,7 @@ load_conf() {
     _v=$(conf_get IDENTITY); if [ -n "$_v" ]; then IDENTITY=$_v; fi
     _v=$(conf_get SYNC_URL); if [ -n "$_v" ]; then SYNC_URL=$_v; fi
     _v=$(conf_get SYNC_TOKEN); if [ -n "$_v" ]; then SYNC_TOKEN=$_v; fi
+    _v=$(conf_get LOCAL_HOST); if [ -n "$_v" ]; then LOCAL_HOST=$_v; fi
     FORWARDS=$(sed -n 's/^FORWARD=//p' "$CONF" 2>/dev/null || true)
     return 0
 }
@@ -95,6 +96,7 @@ save_conf() {
         echo "IDENTITY=$IDENTITY"
         [ -z "$SYNC_URL" ] || echo "SYNC_URL=$SYNC_URL"
         [ -z "$SYNC_TOKEN" ] || echo "SYNC_TOKEN=$SYNC_TOKEN"
+        [ "$LOCAL_HOST" = 127.0.0.1 ] || echo "LOCAL_HOST=$LOCAL_HOST"
         if [ -n "$FORWARDS" ]; then
             printf '%s\n' "$FORWARDS" | while IFS= read -r _f; do
                 [ -z "$_f" ] || echo "FORWARD=$_f"
@@ -165,7 +167,7 @@ build_argv() {
         ARGV="$ARGV -y -K 30 -i $IDENTITY -p $SERVER_PORT"
     fi
     for _f in $FORWARDS; do
-        ARGV="$ARGV -R 127.0.0.1:$(fwd_remote "$_f"):127.0.0.1:$(fwd_local "$_f")"
+        ARGV="$ARGV -R 127.0.0.1:$(fwd_remote "$_f"):$LOCAL_HOST:$(fwd_local "$_f")"
     done
     ARGV="$ARGV $TUSER@$SERVER"
 }
@@ -224,6 +226,7 @@ cmd_set() {
                 shift 2 ;;
             --sync-url) [ $# -ge 2 ] || die "--sync-url needs a value"; no_bad_chars "$2" "--sync-url"; SYNC_URL=$2; shift 2 ;;
             --sync-token) [ $# -ge 2 ] || die "--sync-token needs a value"; no_bad_chars "$2" "--sync-token"; SYNC_TOKEN=$2; shift 2 ;;
+            --target-host) [ $# -ge 2 ] || die "--target-host needs a value"; no_bad_chars "$2" "--target-host"; LOCAL_HOST=$2; shift 2 ;;
             --clear-forwards) _forwards=; shift ;;
             *) die "set: unknown option '$1'" ;;
         esac
@@ -344,10 +347,10 @@ cmd_json() {
     for _f in $FORWARDS; do _fw="$_fw${_fw:+,}\"$(json_esc "$_f")\""; done
     _en=0
     if [ "$ENABLE" = 1 ]; then _en=1; fi
-    printf '{"enabled":%s,"server":"%s","port":%s,"user":"%s","identity":"%s","identity_exists":%s,"forwards":[%s],"service":"%s","pubkey":"%s","sync_url":"%s","sync_token_set":%s}\n' \
+    printf '{"enabled":%s,"server":"%s","port":%s,"user":"%s","identity":"%s","identity_exists":%s,"forwards":[%s],"service":"%s","pubkey":"%s","sync_url":"%s","sync_token_set":%s,"target_host":"%s"}\n' \
         "$_en" "$(json_esc "$SERVER")" "$SERVER_PORT" "$(json_esc "$TUSER")" "$(json_esc "$IDENTITY")" \
         "$_id" "$_fw" "$_svc" "$(json_esc "$_pk")" "$(json_esc "$SYNC_URL")" \
-        "$([ -n "$SYNC_TOKEN" ] && echo 1 || echo 0)"
+        "$([ -n "$SYNC_TOKEN" ] && echo 1 || echo 0)" "$(json_esc "$LOCAL_HOST")"
 }
 
 cmd_test() {
