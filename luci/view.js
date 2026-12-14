@@ -2,24 +2,22 @@
 'require view';
 'require rpc';
 
-/* 服务 > SSH 隧道：mu300-tunnel 的配置页。后端是 rpcd 对象 mu300tunnel（luci/rpcd），它只调用
- * /opt/mu300/bin/mu300-tunnel，所以这里的改动和命令行是同一份配置。 */
+/* 服务 > SSH 隧道：一屏看完状态，转发一行一条，服务器/密钥/同步收起来放。 */
 
 var callStatus  = rpc.declare({ object: 'mu300tunnel', method: 'status' });
 var callLog     = rpc.declare({ object: 'mu300tunnel', method: 'log' });
-var callSet     = rpc.declare({ object: 'mu300tunnel', method: 'set', params: [ 'server', 'port', 'user', 'forwards' ] });
+var callSet     = rpc.declare({ object: 'mu300tunnel', method: 'set',
+	params: [ 'server', 'port', 'user', 'forwards', 'sync_url', 'sync_token' ] });
 var callOn      = rpc.declare({ object: 'mu300tunnel', method: 'on' });
 var callOff     = rpc.declare({ object: 'mu300tunnel', method: 'off' });
 var callRestart = rpc.declare({ object: 'mu300tunnel', method: 'restart' });
 var callTest    = rpc.declare({ object: 'mu300tunnel', method: 'test' });
 var callKeygen  = rpc.declare({ object: 'mu300tunnel', method: 'keygen' });
+var callSync    = rpc.declare({ object: 'mu300tunnel', method: 'sync' });
 
-function field(title, node) {
-	return E('div', { 'class': 'cbi-value' }, [
-		E('label', { 'class': 'cbi-value-title' }, title),
-		E('div', { 'class': 'cbi-value-field' }, node)
-	]);
-}
+function h(tag, attrs, kids) { return E(tag, attrs || {}, kids || []); }
+function pill(text, cls) { return h('span', { 'style': 'display:inline-block;padding:1px 9px;border-radius:99px;font-size:12px;' + (cls || 'background:#e8f0fe;color:#1a56db') }, text); }
+function input(attrs) { return E('input', Object.assign({ 'class': 'cbi-input-text' }, attrs || {})); }
 
 return view.extend({
 	load: function() {
@@ -27,89 +25,113 @@ return view.extend({
 	},
 
 	render: function(st) {
-		var self = this;
-		st = st || {};
+		this.st = st || {};
+		this.msg = h('div', { 'id': 'mt-msg', 'style': 'margin:8px 0;font-weight:bold;min-height:1.4em' });
+		this.badge = { sw: pill('--'), svc: pill('--'), key: pill('--') };
+		this.pub = h('pre', { 'style': 'white-space:pre-wrap;word-break:break-all;font-size:12px;margin:6px 0' }, '');
+		this.log = h('pre', { 'style': 'white-space:pre-wrap;max-height:240px;overflow:auto;font-size:12px;margin:6px 0' }, '');
+		this.rowBox = h('div', {});
 		this.rows = [];
-		this.msg = E('div', { 'id': 'mt-msg', 'style': 'margin:12px 0;font-weight:bold' });
-		this.svc = E('span', {}, '--');
-		this.sw = E('span', {}, '--');
-		this.key = E('span', {}, '--');
-		this.pub = E('pre', { 'style': 'white-space:pre-wrap;word-break:break-all;margin:6px 0' }, '');
-		this.log = E('pre', { 'style': 'white-space:pre-wrap;max-height:260px;overflow:auto;margin:6px 0' }, '');
-		this.rowBox = E('div', {}, '');
 
-		this.server = E('input', { 'class': 'cbi-input-text', 'type': 'text', 'placeholder': '服务器地址', 'value': st.server || '' });
-		this.port = E('input', { 'class': 'cbi-input-text', 'type': 'number', 'min': '1', 'max': '65535', 'value': st.port || 22, 'style': 'width:8em' });
-		this.user = E('input', { 'class': 'cbi-input-text', 'type': 'text', 'placeholder': 'SSH 账号', 'value': st.user || 'root' });
+		this.server = input({ 'type': 'text', 'placeholder': '服务器地址', 'value': this.st.server || '' });
+		this.port = input({ 'type': 'number', 'min': '1', 'max': '65535', 'value': this.st.port || 22, 'style': 'width:7em' });
+		this.user = input({ 'type': 'text', 'placeholder': 'SSH 账号', 'value': this.st.user || 'root' });
+		this.syncUrl = input({ 'type': 'text', 'placeholder': 'https://服务器:9443', 'value': this.st.sync_url || '' });
+		this.syncToken = input({ 'type': 'password', 'placeholder': this.st.sync_token_set ? '已设置（留空不改）' : '同步密钥' });
 
-		var addBtn = E('button', { 'class': 'cbi-button' }, '＋ 添加转发');
-		addBtn.addEventListener('click', function(ev) { ev.preventDefault(); self.addRow(''); });
+		var self = this;
 
-		var buttons = E('div', { 'style': 'display:flex;gap:8px;flex-wrap:wrap;margin:10px 0' }, [
-			this.button('保存', 'cbi-button-apply', function() { return self.save(); }),
+		var statusBar = h('div', { 'style': 'display:flex;gap:22px;flex-wrap:wrap;padding:4px 0 12px' }, [
+			h('div', {}, [ h('div', { 'style': 'opacity:.6;font-size:12px' }, '开关'), this.badge.sw ]),
+			h('div', {}, [ h('div', { 'style': 'opacity:.6;font-size:12px' }, '服务'), this.badge.svc ]),
+			h('div', {}, [ h('div', { 'style': 'opacity:.6;font-size:12px' }, '密钥'), this.badge.key ])
+		]);
+
+		var bigButtons = h('div', { 'style': 'display:flex;gap:8px;flex-wrap:wrap' }, [
 			this.button('启用', 'cbi-button-apply', function() { return self.act(callOn(), '已启用'); }),
 			this.button('停用', 'cbi-button-reset', function() { return self.act(callOff(), '已停用'); }),
 			this.button('重启', 'cbi-button', function() { return self.act(callRestart(), '已重启'); }),
-			this.button('测试连接', 'cbi-button', function() { return self.test(); }),
-			this.button('生成密钥', 'cbi-button', function() { return self.act(callKeygen(), '已生成新密钥'); })
+			this.button('测试连接', 'cbi-button', function() { return self.test(); })
 		]);
 
-		var card = E('div', { 'class': 'cbi-section' }, [
-			E('h3', {}, '状态'),
-			field('开关', this.sw),
-			field('服务', this.svc),
-			field('密钥', this.key),
-			field('公钥（加到服务器的 authorized_keys）', this.pub),
-			E('h3', {}, '设置'),
-			field('服务器', E('div', { 'style': 'display:flex;gap:8px;flex-wrap:wrap' }, [ this.server, this.port ])),
-			field('账号', this.user),
-			field('转发（服务器端口 → 设备端口，可加名字）', E('div', {}, [
-				E('div', { 'class': 'cbi-value-description', 'style': 'margin-bottom:6px' },
-					'服务器监听 127.0.0.1:服务器端口，流量回到本机 127.0.0.1:设备端口。名字只是给面板和状态显示用。'),
-				this.rowBox,
-				E('div', { 'style': 'margin-top:8px' }, [ addBtn ])
-			])),
-			buttons,
-			this.msg,
-			E('h3', {}, '日志'),
-			E('div', {}, [ (function() {
-				var b = E('button', { 'class': 'cbi-button' }, '刷新日志');
-				b.addEventListener('click', function(ev) { ev.preventDefault(); self.showLog(); });
-				return b;
-			})() ]),
-			this.log
+		var addRowBtn = h('button', { 'class': 'cbi-button' }, '＋ 添加');
+		addRowBtn.addEventListener('click', function(ev) { ev.preventDefault(); self.addRow(''); });
+
+		var fwdCard = h('div', { 'class': 'cbi-section' }, [
+			h('h3', { 'style': 'margin:0 0 4px' }, '转发'),
+			h('div', { 'style': 'opacity:.6;font-size:12px;margin-bottom:8px' }, '设备端口是 MU300 上服务监听的端口；服务器端口是隧道在服务器 127.0.0.1 上开的端口。'),
+			this.rowBox,
+			h('div', { 'style': 'display:flex;gap:8px;margin-top:8px;flex-wrap:wrap' }, [
+				addRowBtn,
+				this.button('保存转发', 'cbi-button-apply', function() { return self.save(); })
+			])
 		]);
 
-		this.update(st);
+		var adv = h('details', { 'style': 'margin-top:14px' }, [
+			h('summary', { 'style': 'cursor:pointer;font-weight:bold' }, '服务器与密钥'),
+			h('div', { 'style': 'margin-top:10px' }, [
+				this.line('服务器', h('div', { 'style': 'display:flex;gap:8px' }, [ this.server, this.port ])),
+				this.line('账号', this.user),
+				this.line('公钥（加到服务器 authorized_keys）', this.pub),
+				h('div', { 'style': 'display:flex;gap:8px;flex-wrap:wrap;margin:10px 0' }, [
+					this.button('生成密钥', 'cbi-button', function() { return self.act(callKeygen(), '已生成'); }),
+					this.button('保存服务器设置', 'cbi-button-apply', function() { return self.save(true); })
+				]),
+				h('div', { 'style': 'border-top:1px solid rgba(128,128,128,.25);margin:12px 0 4px' }),
+				this.line('同步地址（服务器门户）', this.syncUrl),
+				this.line('同步密钥', this.syncToken),
+				h('div', { 'style': 'display:flex;gap:8px;flex-wrap:wrap;margin-top:10px' }, [
+					this.button('保存并同步到服务器', 'cbi-button-apply', function() { return self.saveAndSync(); })
+				])
+			])
+		]);
+
+		var logBox = h('details', { 'style': 'margin-top:14px' }, [
+			h('summary', { 'style': 'cursor:pointer' }, '日志'),
+			h('div', { 'style': 'margin-top:8px' }, [
+				(function() { var b = h('button', { 'class': 'cbi-button' }, '刷新'); b.addEventListener('click', function(ev) { ev.preventDefault(); self.showLog(); }); return b; })(),
+				this.log
+			])
+		]);
+
+		this.update(this.st);
 		this.showLog();
-		return E('div', {}, [
-			E('h2', {}, 'SSH 隧道'),
-			E('div', { 'class': 'cbi-section-descr' },
-				'设备主动连到服务器，把服务器 127.0.0.1 上的端口送回本机（例如 13080 → 3080 的 DSH，12222 → 22 的 sshd）。' +
-				'先填服务器和转发并保存，再“生成密钥”，把公钥那一行（带 permitlisten）加到服务器账号的 authorized_keys，最后“启用”。'),
-			card
+
+		return h('div', {}, [
+			h('h2', { 'style': 'margin-bottom:10px' }, 'SSH 隧道'),
+			h('div', { 'class': 'cbi-section' }, [
+				h('div', { 'style': 'display:flex;gap:12px;justify-content:space-between;flex-wrap:wrap;align-items:flex-start' }, [
+					statusBar, bigButtons
+				]),
+				this.msg
+			]),
+			fwdCard,
+			adv,
+			logBox
+		]);
+	},
+
+	line: function(label, node) {
+		return h('div', { 'style': 'margin:8px 0' }, [
+			h('div', { 'style': 'opacity:.6;font-size:12px;margin-bottom:4px' }, label), node
 		]);
 	},
 
 	makeRow: function(spec) {
 		var self = this;
 		var p = String(spec || '').split(':');
-		var r = E('input', { 'class': 'cbi-input-text', 'type': 'number', 'min': '1', 'max': '65535',
-			'placeholder': '服务器端口', 'style': 'width:9em', 'value': p[0] || '' });
-		var l = E('input', { 'class': 'cbi-input-text', 'type': 'number', 'min': '1', 'max': '65535',
-			'placeholder': '设备端口', 'style': 'width:9em', 'value': p[1] || '' });
-		var n = E('input', { 'class': 'cbi-input-text', 'type': 'text',
-			'placeholder': '名字（可选）', 'style': 'width:12em', 'value': p[2] || '' });
-		var row = { r: r, l: l, n: n };
-		var del = E('button', { 'class': 'cbi-button cbi-button-remove' }, '删除');
+		var remote = input({ 'type': 'number', 'min': '1', 'max': '65535', 'placeholder': '服务器端口', 'style': 'width:8em', 'value': p[0] || '' });
+		var local = input({ 'type': 'number', 'min': '1', 'max': '65535', 'placeholder': '设备端口', 'style': 'width:8em', 'value': p[1] || '' });
+		var name = input({ 'type': 'text', 'placeholder': '名字（可选）', 'style': 'width:9em', 'value': p[2] || '' });
+		var row = { remote: remote, local: local, name: name };
+		var del = h('button', { 'class': 'cbi-button cbi-button-remove' }, '删除');
 		del.addEventListener('click', function(ev) {
 			ev.preventDefault();
 			var i = self.rows.indexOf(row);
 			if (i >= 0) self.rows.splice(i, 1);
 			if (row.el.parentNode) row.el.parentNode.removeChild(row.el);
 		});
-		row.el = E('div', { 'style': 'display:flex;gap:6px;align-items:center;margin:6px 0;flex-wrap:wrap' },
-			[ r, l, n, del ]);
+		row.el = h('div', { 'style': 'display:flex;gap:6px;align-items:center;margin:6px 0;flex-wrap:wrap' }, [ remote, local, name, del ]);
 		return row;
 	},
 
@@ -117,7 +139,6 @@ return view.extend({
 		var row = this.makeRow(spec);
 		this.rows.push(row);
 		this.rowBox.appendChild(row.el);
-		return row;
 	},
 
 	fillRows: function(list) {
@@ -130,7 +151,7 @@ return view.extend({
 	collect: function() {
 		var out = [];
 		this.rows.forEach(function(row) {
-			var r = String(row.r.value).trim(), l = String(row.l.value).trim(), n = String(row.n.value).trim();
+			var r = String(row.remote.value).trim(), l = String(row.local.value).trim(), n = String(row.name.value).trim();
 			if (!r && !l && !n) return;
 			if (!/^[0-9]+$/.test(r) || +r < 1 || +r > 65535) throw '服务器端口无效：' + r;
 			if (!/^[0-9]+$/.test(l) || +l < 1 || +l > 65535) throw '设备端口无效：' + l;
@@ -141,14 +162,31 @@ return view.extend({
 		return out;
 	},
 
-	save: function() {
+	save: function(onlyServer) {
+		var list;
+		try { list = onlyServer ? (this.st.forwards || this.collect()) : this.collect(); }
+		catch (e) { this.note(String(e), true); return Promise.resolve(); }
+		return this.act(callSet(this.server.value.trim(), this.port.value.trim(), this.user.value.trim(), list,
+			this.syncUrl.value.trim(), this.syncToken.value.trim()), '已保存');
+	},
+
+	saveAndSync: function() {
 		var list;
 		try { list = this.collect(); } catch (e) { this.note(String(e), true); return Promise.resolve(); }
-		return this.act(callSet(this.server.value.trim(), this.port.value.trim(), this.user.value.trim(), list), '已保存');
+		this.note('保存并同步中…');
+		return callSet(this.server.value.trim(), this.port.value.trim(), this.user.value.trim(), list,
+			this.syncUrl.value.trim(), this.syncToken.value.trim()).then(function(st) {
+			if (st && st.error) { this.note('保存失败：' + st.error, true); return; }
+			this.update(st || {});
+			return callSync().then(function(r) {
+				if (r && r.error) { this.note('同步失败：' + r.error, true); return; }
+				this.note('已保存并同步到服务器');
+			}.bind(this), function() { this.note('同步请求失败', true); }.bind(this));
+		}.bind(this), function() { this.note('请求失败', true); }.bind(this));
 	},
 
 	button: function(label, cls, fn) {
-		var b = E('button', { 'class': 'cbi-button ' + cls }, label);
+		var b = h('button', { 'class': 'cbi-button ' + cls }, label);
 		b.addEventListener('click', function(ev) {
 			ev.preventDefault();
 			if (b.disabled) return;
@@ -161,24 +199,17 @@ return view.extend({
 	act: function(promise, okText) {
 		var self = this;
 		return promise.then(function(st) {
-			if (st && st.error) {
-				self.note('失败：' + st.error, true);
-				return;
-			}
+			if (st && st.error) { self.note('失败：' + st.error, true); return; }
 			self.update(st || {});
 			self.note(okText);
-		}, function() {
-			self.note('请求失败，管理连接可能断了', true);
-		});
+		}, function() { self.note('请求失败，管理连接可能断了', true); });
 	},
 
 	test: function() {
 		var self = this;
 		return callTest().then(function(r) {
 			self.note((r && r.ok) ? '连接成功：认证和每条转发都被接受' : '连接失败：看下面的日志', !(r && r.ok));
-		}, function() {
-			self.note('请求失败', true);
-		});
+		}, function() { self.note('请求失败', true); });
 	},
 
 	showLog: function() {
@@ -190,14 +221,25 @@ return view.extend({
 
 	update: function(st) {
 		this.st = st;
-		this.sw.textContent = st.enabled ? '开' : '关';
-		this.svc.textContent = st.service === 'active' ? '运行中' : '未运行';
-		this.key.textContent = st.identity_exists ? '已生成' : '未生成';
+		this.badge.sw.textContent = st.enabled ? '开' : '关';
+		this.badge.sw.style.cssText = 'display:inline-block;padding:1px 9px;border-radius:99px;font-size:12px;' +
+			(st.enabled ? 'background:#e6f4ea;color:#137333' : 'background:#fce8e6;color:#a50e0e');
+		this.badge.svc.textContent = st.service === 'active' ? '运行中' : '未运行';
+		this.badge.svc.style.cssText = 'display:inline-block;padding:1px 9px;border-radius:99px;font-size:12px;' +
+			(st.service === 'active' ? 'background:#e6f4ea;color:#137333' : 'background:#fef7e0;color:#8a6d00');
+		this.badge.key.textContent = st.identity_exists ? '已生成' : '未生成';
+		this.badge.key.style.cssText = 'display:inline-block;padding:1px 9px;border-radius:99px;font-size:12px;background:#e8f0fe;color:#1a56db';
 		this.pub.textContent = st.pubkey || '（还没有密钥，点“生成密钥”）';
 		if (document.activeElement !== this.server) this.server.value = st.server || '';
 		if (document.activeElement !== this.port) this.port.value = st.port || 22;
 		if (document.activeElement !== this.user) this.user.value = st.user || 'root';
+		if (document.activeElement !== this.syncUrl) this.syncUrl.value = st.sync_url || '';
 		this.fillRows(st.forwards || []);
+	},
+
+	note: function(text, bad) {
+		this.msg.textContent = text;
+		this.msg.style.color = bad ? '#c0392b' : '#1a73e8';
 	},
 
 	handleSaveApply: null,

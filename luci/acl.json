@@ -8,7 +8,7 @@
 		},
 		"write": {
 			"ubus": {
-				"mu300tunnel": [ "set", "on", "off", "restart", "test", "keygen" ]
+				"mu300tunnel": [ "set", "on", "off", "restart", "test", "keygen", "sync" ]
 			}
 		}
 	}

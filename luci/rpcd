@@ -40,7 +40,7 @@ act() {
 
 case "$1" in
     list)
-        printf '%s\n' '{"status":{},"log":{},"set":{},"on":{},"off":{},"restart":{},"test":{},"keygen":{}}'
+        printf '%s\n' '{"status":{},"log":{},"set":{},"on":{},"off":{},"restart":{},"test":{},"keygen":{},"sync":{}}'
         ;;
     call)
         _method=${2:-}
@@ -51,6 +51,7 @@ case "$1" in
             off)     act off ;;
             restart) act restart ;;
             keygen)  act keygen ;;
+            sync)    act sync ;;
             test)
                 if "$TUN" test >/dev/null 2>&1; then printf '%s\n' '{"ok":1}'; else printf '%s\n' '{"ok":0}'; fi
                 ;;
@@ -74,6 +75,10 @@ case "$1" in
                 set -- set --server "$_srv"
                 [ -n "$_port" ] && set -- "$@" --port "$_port"
                 [ -n "$_usr" ] && set -- "$@" --user "$_usr"
+                json_get_var _surl sync_url
+                json_get_var _stok sync_token
+                [ -n "$_surl" ] && set -- "$@" --sync-url "$_surl"
+                [ -n "$_stok" ] && set -- "$@" --sync-token "$_stok"
                 _ifs=$IFS
                 IFS=' '
                 for _f in $_fwd; do

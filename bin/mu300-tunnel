@@ -59,7 +59,7 @@ mu300-tunnel - reverse SSH tunnel from the MU300 to a server you name
   mu300-tunnel keygen [--force]
   mu300-tunnel set --server HOST [--port 22] [--user NAME] [--identity FILE]
                    --forward REMOTE_PORT:LOCAL_PORT[:NAME] [--forward ...]
-  mu300-tunnel on | off | restart | status | test | show | json
+  mu300-tunnel on | off | restart | status | test | show | json | sync
   mu300-tunnel run
 
 The server needs an SSH account whose key carries the forwards (mu300-tunnel show prints the line):
@@ -71,7 +71,7 @@ EOF
 # ---- configuration -------------------------------------------------------------------------------------------------
 conf_get() { sed -n "s/^$1=//p" "$CONF" 2>/dev/null | tail -n1; }
 
-ENABLE=0 SERVER= SERVER_PORT=22 TUSER= IDENTITY=$KEY FORWARDS=
+ENABLE=0 SERVER= SERVER_PORT=22 TUSER= IDENTITY=$KEY FORWARDS= SYNC_URL= SYNC_TOKEN=
 load_conf() {
     [ -f "$CONF" ] || return 0
     _v=$(conf_get ENABLE); if [ -n "$_v" ]; then ENABLE=$_v; fi
@@ -79,6 +79,8 @@ load_conf() {
     _v=$(conf_get SERVER_PORT); if [ -n "$_v" ]; then SERVER_PORT=$_v; fi
     _v=$(conf_get USER); if [ -n "$_v" ]; then TUSER=$_v; fi
     _v=$(conf_get IDENTITY); if [ -n "$_v" ]; then IDENTITY=$_v; fi
+    _v=$(conf_get SYNC_URL); if [ -n "$_v" ]; then SYNC_URL=$_v; fi
+    _v=$(conf_get SYNC_TOKEN); if [ -n "$_v" ]; then SYNC_TOKEN=$_v; fi
     FORWARDS=$(sed -n 's/^FORWARD=//p' "$CONF" 2>/dev/null || true)
     return 0
 }
@@ -91,6 +93,8 @@ save_conf() {
         echo "SERVER_PORT=$SERVER_PORT"
         echo "USER=$TUSER"
         echo "IDENTITY=$IDENTITY"
+        [ -z "$SYNC_URL" ] || echo "SYNC_URL=$SYNC_URL"
+        [ -z "$SYNC_TOKEN" ] || echo "SYNC_TOKEN=$SYNC_TOKEN"
         if [ -n "$FORWARDS" ]; then
             printf '%s\n' "$FORWARDS" | while IFS= read -r _f; do
                 [ -z "$_f" ] || echo "FORWARD=$_f"
@@ -214,6 +218,8 @@ cmd_set() {
                 _forwards=$_forwards${_forwards:+
 }$2
                 shift 2 ;;
+            --sync-url) [ $# -ge 2 ] || die "--sync-url needs a value"; no_bad_chars "$2" "--sync-url"; SYNC_URL=$2; shift 2 ;;
+            --sync-token) [ $# -ge 2 ] || die "--sync-token needs a value"; no_bad_chars "$2" "--sync-token"; SYNC_TOKEN=$2; shift 2 ;;
             --clear-forwards) _forwards=; shift ;;
             *) die "set: unknown option '$1'" ;;
         esac
@@ -328,9 +334,10 @@ cmd_json() {
     for _f in $FORWARDS; do _fw="$_fw${_fw:+,}\"$(json_esc "$_f")\""; done
     _en=0
     if [ "$ENABLE" = 1 ]; then _en=1; fi
-    printf '{"enabled":%s,"server":"%s","port":%s,"user":"%s","identity":"%s","identity_exists":%s,"forwards":[%s],"service":"%s","pubkey":"%s"}\n' \
+    printf '{"enabled":%s,"server":"%s","port":%s,"user":"%s","identity":"%s","identity_exists":%s,"forwards":[%s],"service":"%s","pubkey":"%s","sync_url":"%s","sync_token_set":%s}\n' \
         "$_en" "$(json_esc "$SERVER")" "$SERVER_PORT" "$(json_esc "$TUSER")" "$(json_esc "$IDENTITY")" \
-        "$_id" "$_fw" "$_svc" "$(json_esc "$_pk")"
+        "$_id" "$_fw" "$_svc" "$(json_esc "$_pk")" "$(json_esc "$SYNC_URL")" \
+        "$([ -n "$SYNC_TOKEN" ] && echo 1 || echo 0)"
 }
 
 cmd_test() {
@@ -352,6 +359,32 @@ cmd_test() {
     wait "$_pid" 2>/dev/null || true
     say "FAILED: the connection or a forward was refused (mu300-tunnel status shows the log)"
     return 1
+}
+
+cmd_sync() {
+    load_conf
+    [ -n "$SYNC_URL" ] || die "no sync url: mu300-tunnel set --sync-url https://服务器:9443 --sync-token TOKEN"
+    [ -n "$SYNC_TOKEN" ] || die "no sync token: mu300-tunnel set --sync-token TOKEN"
+    _fw=
+    for _f in $FORWARDS; do
+        _l=$(fwd_local "$_f")
+        _r=$(fwd_remote "$_f")
+        _n=$(json_esc "$(fwd_label "$_f")")
+        _item="{\"port\":$_l,\"remote\":$_r,\"name\":\"$_n\"}"
+        _fw="$_fw${_fw:+,}$_item"
+    done
+    _en=0; if [ "$ENABLE" = 1 ]; then _en=1; fi
+    _body="{\"device\":\"$(json_esc "$(hostname 2>/dev/null || echo mu300)")\",\"enabled\":$_en,\"forwards\":[$_fw]}"
+    _url=${SYNC_URL%/}/api/sync
+    if command -v curl >/dev/null 2>&1; then
+        curl -fsS --max-time 20 -H "Authorization: Bearer $SYNC_TOKEN" -H 'Content-Type: application/json' \
+            --data "$_body" "$_url" && printf '\n'
+    elif command -v wget >/dev/null 2>&1; then
+        wget -qO- --header="Authorization: Bearer $SYNC_TOKEN" --header='Content-Type: application/json' \
+            --post-data="$_body" "$_url" && printf '\n'
+    else
+        die "curl or wget is needed to sync"
+    fi
 }
 
 cmd_run() {
@@ -457,6 +490,7 @@ case ${_cmd:-auto} in
     restart) cmd_restart ;;
     status) cmd_status ;;
     json) cmd_json ;;
+    sync) cmd_sync ;;
     test) cmd_test ;;
     logs) cmd_logs "$@" ;;
     run) cmd_run ;;
