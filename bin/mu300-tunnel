@@ -399,10 +399,10 @@ cmd_sync() {
     _body="{\"device\":\"$(json_esc "$(hostname 2>/dev/null || echo mu300)")\",\"enabled\":$_en,\"pubkey\":\"$(json_esc "$_pub")\",\"forwards\":[$_fw]}"
     _url=${SYNC_URL%/}/api/sync
     if command -v curl >/dev/null 2>&1; then
-        _resp=$(curl -fsS --max-time 20 -H "Authorization: Bearer $SYNC_TOKEN" -H 'Content-Type: application/json' \
+        _resp=$(curl -fsSk --max-time 20 -H "Authorization: Bearer $SYNC_TOKEN" -H 'Content-Type: application/json' \
             --data "$_body" "$_url" 2>&1) || _fail "curl" "$_resp"
     elif command -v wget >/dev/null 2>&1; then
-        _resp=$(wget -qO- --header="Authorization: Bearer $SYNC_TOKEN" --header='Content-Type: application/json' \
+        _resp=$(wget -qO- --no-check-certificate --header="Authorization: Bearer $SYNC_TOKEN" --header='Content-Type: application/json' \
             --post-data="$_body" "$_url" 2>&1) || _fail "wget" "$_resp"
     else
         die "curl or wget is needed to sync"
