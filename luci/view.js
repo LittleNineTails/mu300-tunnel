@@ -59,7 +59,7 @@ return view.extend({
 
 		var fwdCard = h('div', { 'class': 'cbi-section' }, [
 			h('h3', { 'style': 'margin:0 0 4px' }, '转发'),
-			h('div', { 'style': 'opacity:.6;font-size:12px;margin-bottom:8px' }, '设备端口是 MU300 上服务监听的端口；服务器端口是隧道在服务器 127.0.0.1 上开的端口。'),
+			h('div', { 'style': 'opacity:.6;font-size:12px;margin-bottom:8px' }, '设备端口是 MU300 上服务监听的端口；服务器端口可以留空，留空就用同一个数字。'),
 			this.rowBox,
 			h('div', { 'style': 'display:flex;gap:8px;margin-top:8px;flex-wrap:wrap' }, [
 				addRowBtn,
@@ -120,8 +120,9 @@ return view.extend({
 	makeRow: function(spec) {
 		var self = this;
 		var p = String(spec || '').split(':');
-		var remote = input({ 'type': 'number', 'min': '1', 'max': '65535', 'placeholder': '服务器端口', 'style': 'width:8em', 'value': p[0] || '' });
-		var local = input({ 'type': 'number', 'min': '1', 'max': '65535', 'placeholder': '设备端口', 'style': 'width:8em', 'value': p[1] || '' });
+		var local = input({ 'type': 'number', 'min': '1', 'max': '65535', 'placeholder': '设备端口', 'style': 'width:8em', 'value': p[1] || p[0] || '' });
+		var remote = input({ 'type': 'number', 'min': '1', 'max': '65535', 'placeholder': '服务器端口（留空=同设备端口）', 'style': 'width:12em',
+			'value': (p[1] && p[0] !== p[1]) ? p[0] : '' });
 		var name = input({ 'type': 'text', 'placeholder': '名字（可选）', 'style': 'width:9em', 'value': p[2] || '' });
 		var row = { remote: remote, local: local, name: name };
 		var del = h('button', { 'class': 'cbi-button cbi-button-remove' }, '删除');
@@ -131,7 +132,7 @@ return view.extend({
 			if (i >= 0) self.rows.splice(i, 1);
 			if (row.el.parentNode) row.el.parentNode.removeChild(row.el);
 		});
-		row.el = h('div', { 'style': 'display:flex;gap:6px;align-items:center;margin:6px 0;flex-wrap:wrap' }, [ remote, local, name, del ]);
+		row.el = h('div', { 'style': 'display:flex;gap:6px;align-items:center;margin:6px 0;flex-wrap:wrap' }, [ local, remote, name, del ]);
 		return row;
 	},
 
@@ -153,10 +154,10 @@ return view.extend({
 		this.rows.forEach(function(row) {
 			var r = String(row.remote.value).trim(), l = String(row.local.value).trim(), n = String(row.name.value).trim();
 			if (!r && !l && !n) return;
-			if (!/^[0-9]+$/.test(r) || +r < 1 || +r > 65535) throw '服务器端口无效：' + r;
 			if (!/^[0-9]+$/.test(l) || +l < 1 || +l > 65535) throw '设备端口无效：' + l;
+			if (r && (!/^[0-9]+$/.test(r) || +r < 1 || +r > 65535)) throw '服务器端口无效：' + r;
 			if (n && !/^[A-Za-z0-9._-]{1,24}$/.test(n)) throw '名字只能是字母、数字和 . _ -（≤24）';
-			out.push(r + ':' + l + (n ? ':' + n : ''));
+			out.push((r || l) + ':' + l + (n ? ':' + n : ''));
 		});
 		if (!out.length) throw '至少保留一条转发';
 		return out;

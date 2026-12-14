@@ -58,7 +58,7 @@ mu300-tunnel - reverse SSH tunnel from the MU300 to a server you name
   mu300-tunnel menu
   mu300-tunnel keygen [--force]
   mu300-tunnel set --server HOST [--port 22] [--user NAME] [--identity FILE]
-                   --forward REMOTE_PORT:LOCAL_PORT[:NAME] [--forward ...]
+                   --forward [REMOTE_PORT:]LOCAL_PORT[:NAME] [--forward ...]
   mu300-tunnel on | off | restart | status | test | show | json | sync
   mu300-tunnel run
 
@@ -120,11 +120,15 @@ valid_port() {
     [ "$1" -ge 1 ] && [ "$1" -le 65535 ]
 }
 
-valid_forward() { # REMOTE:LOCAL[:LABEL]
+valid_forward() { # REMOTE:LOCAL[:LABEL], or LOCAL alone (the server port is then the same number)
     _f=$1
     _r=${_f%%:*}
     _rest=${_f#*:}
-    [ "$_rest" != "$_f" ] || return 1
+    if [ "$_rest" = "$_f" ]; then
+        # one port: server and device use the same number
+        valid_port "$_f"
+        return
+    fi
     _l=${_rest%%:*}
     _lab=
     case $_rest in
