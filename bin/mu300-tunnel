@@ -229,7 +229,10 @@ cmd_set() {
         esac
     done
     if [ -n "$_forwards" ]; then FORWARDS=$_forwards; fi
-    [ -n "$SERVER" ] || die "set: --server is required"
+    # a server is needed to run, but sync fills it from the portal: allow sync-url alone
+    if [ -z "$SERVER" ] && [ -z "$SYNC_URL" ]; then
+        die "set: --server (或 --sync-url) is required"
+    fi
     [ -n "$TUSER" ] || TUSER=root
     [ -n "$FORWARDS" ] || die "set: at least one --forward REMOTE:LOCAL is required"
     save_conf
@@ -378,16 +381,31 @@ cmd_sync() {
         _fw="$_fw${_fw:+,}$_item"
     done
     _en=0; if [ "$ENABLE" = 1 ]; then _en=1; fi
-    _body="{\"device\":\"$(json_esc "$(hostname 2>/dev/null || echo mu300)")\",\"enabled\":$_en,\"forwards\":[$_fw]}"
+    _pub=
+    if [ -f "$KEY.pub" ]; then _pub=$(cat "$KEY.pub"); fi
+    _body="{\"device\":\"$(json_esc "$(hostname 2>/dev/null || echo mu300)")\",\"enabled\":$_en,\"pubkey\":\"$(json_esc "$_pub")\",\"forwards\":[$_fw]}"
     _url=${SYNC_URL%/}/api/sync
     if command -v curl >/dev/null 2>&1; then
-        curl -fsS --max-time 20 -H "Authorization: Bearer $SYNC_TOKEN" -H 'Content-Type: application/json' \
-            --data "$_body" "$_url" && printf '\n'
+        _resp=$(curl -fsS --max-time 20 -H "Authorization: Bearer $SYNC_TOKEN" -H 'Content-Type: application/json' \
+            --data "$_body" "$_url") || die "sync failed"
     elif command -v wget >/dev/null 2>&1; then
-        wget -qO- --header="Authorization: Bearer $SYNC_TOKEN" --header='Content-Type: application/json' \
-            --post-data="$_body" "$_url" && printf '\n'
+        _resp=$(wget -qO- --header="Authorization: Bearer $SYNC_TOKEN" --header='Content-Type: application/json' \
+            --post-data="$_body" "$_url") || die "sync failed"
     else
         die "curl or wget is needed to sync"
+    fi
+    # the portal owns the tunnel account: it tells us where to connect, and has just installed our key
+    _h=$(printf '%s' "$_resp" | sed -n 's/.*"ssh_host"[ ]*:[ ]*"\([^"]*\)".*/\1/p')
+    _p=$(printf '%s' "$_resp" | sed -n 's/.*"ssh_port"[ ]*:[ ]*\([0-9]*\).*/\1/p')
+    _u=$(printf '%s' "$_resp" | sed -n 's/.*"ssh_user"[ ]*:[ ]*"\([^"]*\)".*/\1/p')
+    if [ -n "$_h" ] && [ -n "$_u" ]; then
+        SERVER=$_h
+        TUSER=$_u
+        [ -z "$_p" ] || SERVER_PORT=$_p
+        save_conf
+        say "已同步；服务器连接信息：$_u@$_h:${_p:-22}"
+    else
+        printf '%s\n' "$_resp"
     fi
 }
 

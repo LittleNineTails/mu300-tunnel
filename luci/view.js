@@ -58,6 +58,8 @@ return view.extend({
 
 		var connCard = card('连接', [
 			el('div', { 'style': 'display:flex;gap:8px;flex-wrap:wrap' }, [ this.server, this.port, this.user ]),
+			el('div', { 'style': 'opacity:.6;font-size:12px;margin-top:6px' },
+				'填好下面的“同步”并同步一次，这里会自动填上门户管理的账号；一般不需要手改。'),
 			el('div', { 'style': 'margin-top:10px' }, [
 				this.btn('保存连接', 'cbi-button-apply', function() { return self.save('conn'); })
 			])
