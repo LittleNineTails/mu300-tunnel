@@ -2,7 +2,37 @@
 
 **中文** | [English](README.en.md)
 
-给 **ZTE F50 / MU300**、**U30 Air**、**V50** 上运行的 [mu300-linux](https://github.com/dikeckaan/mu300-linux)
+## 三端架构（三个仓库的关系）
+
+这套系统由三个仓库组成：
+
+| 端 | 仓库 | 负责 |
+|---|---|---|
+| 设备隧道 | `mu300-tunnel` | 设备主动建立 SSH 反向隧道；从门户拉取端口列表并保持隧道运行 |
+| 设备 DSH 集成 | `u30air-dsh-luci` | 在设备上代理 DSH（登录、Host/Origin 校验、前缀、回环端口）；提供 LuCI 设置页 |
+| 服务器门户 | `edge-panel` | 唯一的公网入口（9443）：门户登录、入口管理、nginx 反向代理、设备同步接口 |
+
+```
+浏览器 ──► https://<服务器>:9443/            edge-panel（门户登录）
+                │
+                ├─ /3443/  ── 登录校验 ──► 127.0.0.1:13443 ──隧道──► 设备 127.0.0.1:3443（u30air-dsh-luci）
+                │                                                        │
+                │                                                        └─► DSH 127.0.0.1:3080（chroot 内）
+                │
+                └─ /80/    ── 登录校验 ──► 127.0.0.1:10080 ──隧道──► 设备 127.0.0.1:80（LuCI）
+```
+
+要点：
+
+- **9443 是唯一的公网端口**；设备侧端口都只监听设备回环/局域网，由隧道映射到服务器 `127.0.0.1`。
+- 设备端口列表由**门户**维护：设备 `mu300-tunnel sync` 用同步密钥（Bearer）向门户拉取，隧道按列表 `-R` 转发；改端口在门户里改。
+- **DSH 的“门户直连”端口**固定为设备 `127.0.0.1:3443`（u30air-dsh-luci 的 `tunnelPort`，可在其设置页开关/改），它与 LuCI 里改的公开端口解耦；门户永远连这个回环端口。
+- **DSH 挂在 `/3443/` 前缀**下：u30air-dsh-luci 用 `basePath/publicUrl/trustedHost` 适配，门户用 `X-Forwarded-Prefix` 和 Location 前缀改写配合。
+- **三道校验**：门户登录（人，edge-panel）；DSH 自己的密码（u30air-dsh-luci）；设备 SSH 密钥（隧道，`restrict`+`permitlisten`）。
+- 凭据只有三种：门户登录密码、同步密钥（设备↔门户）、DSH 密码。
+
+部署顺序：设备装 `mu300-tunnel` 并同步 → 门户里加 `3443`/`80` 入口 → 设备 `u30air-dsh-luci` 配 `basePath` 等 → 浏览器访问。
+
 用的反向 SSH 隧道，打包成一个 **mu300-extra 模块**（和 `vpn` 模块同样的机制）。
 
 设备用 5G 流量卡上网，出口在运营商 CGNAT 后面：没有公网地址，外面连不进来。`mu300-tunnel` 让设备主动连一台
@@ -245,33 +275,5 @@ sh tests/test_module.sh                 # 校验打包规则、命令、hooks（
 MIT。模块的约定照着 [mu300-linux-vpn](https://github.com/dikeckaan/mu300-linux-vpn) 和
 [mu300-linux](https://github.com/dikeckaan/mu300-linux) 里 `mu300-extra` 的 own-extra 机制实现。
 
-## 三端架构（三个仓库的关系）
+给 **ZTE F50 / MU300**、**U30 Air**、**V50** 上运行的 [mu300-linux](https://github.com/dikeckaan/mu300-linux)
 
-这套系统由三个仓库组成：
-
-| 端 | 仓库 | 负责 |
-|---|---|---|
-| 设备隧道 | `mu300-tunnel` | 设备主动建立 SSH 反向隧道；从门户拉取端口列表并保持隧道运行 |
-| 设备 DSH 集成 | `u30air-dsh-luci` | 在设备上代理 DSH（登录、Host/Origin 校验、前缀、回环端口）；提供 LuCI 设置页 |
-| 服务器门户 | `edge-panel` | 唯一的公网入口（9443）：门户登录、入口管理、nginx 反向代理、设备同步接口 |
-
-```
-浏览器 ──► https://<服务器>:9443/            edge-panel（门户登录）
-                │
-                ├─ /3443/  ── 登录校验 ──► 127.0.0.1:13443 ──隧道──► 设备 127.0.0.1:3443（u30air-dsh-luci）
-                │                                                        │
-                │                                                        └─► DSH 127.0.0.1:3080（chroot 内）
-                │
-                └─ /80/    ── 登录校验 ──► 127.0.0.1:10080 ──隧道──► 设备 127.0.0.1:80（LuCI）
-```
-
-要点：
-
-- **9443 是唯一的公网端口**；设备侧端口都只监听设备回环/局域网，由隧道映射到服务器 `127.0.0.1`。
-- 设备端口列表由**门户**维护：设备 `mu300-tunnel sync` 用同步密钥（Bearer）向门户拉取，隧道按列表 `-R` 转发；改端口在门户里改。
-- **DSH 的“门户直连”端口**固定为设备 `127.0.0.1:3443`（u30air-dsh-luci 的 `tunnelPort`，可在其设置页开关/改），它与 LuCI 里改的公开端口解耦；门户永远连这个回环端口。
-- **DSH 挂在 `/3443/` 前缀**下：u30air-dsh-luci 用 `basePath/publicUrl/trustedHost` 适配，门户用 `X-Forwarded-Prefix` 和 Location 前缀改写配合。
-- **三道校验**：门户登录（人，edge-panel）；DSH 自己的密码（u30air-dsh-luci）；设备 SSH 密钥（隧道，`restrict`+`permitlisten`）。
-- 凭据只有三种：门户登录密码、同步密钥（设备↔门户）、DSH 密码。
-
-部署顺序：设备装 `mu300-tunnel` 并同步 → 门户里加 `3443`/`80` 入口 → 设备 `u30air-dsh-luci` 配 `basePath` 等 → 浏览器访问。
