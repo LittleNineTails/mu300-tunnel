@@ -425,7 +425,7 @@ cmd_sync() {
         _specs=
         if [ -n "$_fw" ]; then
             _specs=$(printf '%s' "$_fw" | sed 's/},{/}\n{/g' \
-                | sed -n 's/{"port":\([0-9]*\),"remote":\([0-9]*\),"name":"\([^"]*\)"}/\2:\1:\3/p' \
+                | sed -n 's/{"port":\([0-9]*\),"remote":\([0-9]*\),"name":"\([A-Za-z0-9._-]*\)"}/\2:\1:\3/p' \
                 | sed 's/:$//')
         fi
         if [ -n "$_specs" ]; then
