@@ -404,6 +404,7 @@ cmd_sync() {
         _item="{\"port\":$_l,\"remote\":$_r,\"name\":\"$_n\"}"
         _fw="$_fw${_fw:+,}$_item"
     done
+    _before="$SERVER|$TUSER|$SERVER_PORT|$FORWARDS"
     _en=0; if [ "$ENABLE" = 1 ]; then _en=1; fi
     _pub=
     if [ -f "$KEY.pub" ]; then _pub=$(cat "$KEY.pub"); fi
@@ -433,12 +434,10 @@ cmd_sync() {
                 | sed -n 's/{"port":\([0-9]*\),"remote":\([0-9]*\),"name":"\([A-Za-z0-9._-]*\)"}/\2:\1:\3/p' \
                 | sed 's/:$//')
         fi
-        if [ -n "$_specs" ]; then
-            FORWARDS=$_specs
-        fi
+        case $_resp in *'"forwards":['*) FORWARDS=$_specs ;; esac
         save_conf
-        # a running tunnel keeps its old -R arguments: restart it so the new port list takes effect
-        if svc_active; then
+        # a running tunnel keeps its old -R arguments: restart only when the list actually changed
+        if svc_active && [ "$_before" != "$SERVER|$TUSER|$SERVER_PORT|$FORWARDS" ]; then
             svc_stop
             svc_start
         fi
