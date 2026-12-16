@@ -7,7 +7,8 @@ USE_PROCD=1
 start_service() {
     # Skip the loop when no sync is configured (the tool exits quickly then).
     procd_open_instance
-    procd_set_param command /bin/sh -c 'while :; do /opt/mu300/bin/mu300-tunnel sync >/dev/null 2>&1; sleep 60; done'
+    # AUTOSYNC_SECONDS in tunnel.conf: portal changes are rare, so default to 300 s (fewer radio wake-ups).
+    procd_set_param command /bin/sh -c 'while :; do s=$(sed -n "s/^AUTOSYNC_SECONDS=\([0-9]*\)$/\1/p" /mnt/mu300-disk/extra/tunnel/tunnel.conf 2>/dev/null | tail -n1); case $s in ""|*[!0-9]*) s=300 ;; esac; [ "$s" -ge 30 ] || s=300; /opt/mu300/bin/mu300-tunnel sync >/dev/null 2>&1; sleep "$s"; done'
     procd_set_param respawn 3600 5 0
     procd_set_param stdout 1
     procd_set_param stderr 1

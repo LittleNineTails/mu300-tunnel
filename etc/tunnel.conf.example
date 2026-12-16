@@ -21,3 +21,6 @@ IDENTITY=/mnt/mu300-disk/extra/tunnel/ssh/id_ed25519
 #   FORWARD=12222:22      this device's sshd, at the server's 127.0.0.1:12222
 FORWARD=13080:3080
 FORWARD=12222:22
+
+# How often the device pulls the portal's forward list (seconds, minimum 30, default 300).
+# AUTOSYNC_SECONDS=300
