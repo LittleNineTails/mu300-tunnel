@@ -80,6 +80,7 @@ else
     fi
 fi
 link "$EXTRA/bin/mu300-tunnel" "$R/opt/mu300/bin/mu300-tunnel"
+link "$EXTRA/bin/mu300-tunnel-loop" "$R/opt/mu300/bin/mu300-tunnel-loop"
 
 if [ "$LIVE" = 1 ]; then
     if [ -e "$R/etc/openwrt_release" ]; then

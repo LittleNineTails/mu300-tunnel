@@ -8,7 +8,7 @@ start_service() {
     procd_open_instance
     # Keep retrying: a restart can race the old ssh session that still holds the server listeners; the new ssh
     # exits with ExitOnForwardFailure and procd alone can leave the service down until someone re-enables it.
-    procd_set_param command /bin/sh -c 'while :; do /opt/mu300/bin/mu300-tunnel run; sleep 5; done'
+    procd_set_param command /opt/mu300/bin/mu300-tunnel-loop
     procd_set_param respawn 3600 5 0
     procd_set_param stdout 1
     procd_set_param stderr 1

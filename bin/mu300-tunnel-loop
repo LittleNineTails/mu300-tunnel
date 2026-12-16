@@ -1,0 +1,16 @@
+#!/bin/sh
+# Supervisor for the tunnel: run ssh, restart it 5 s after it exits, and make sure a TERM stops the ssh child too.
+child=
+term() {
+    [ -n "$child" ] && kill "$child" 2>/dev/null
+    [ -n "$child" ] && wait "$child" 2>/dev/null
+    exit 0
+}
+trap term TERM INT HUP
+while :; do
+    /opt/mu300/bin/mu300-tunnel run &
+    child=$!
+    wait "$child" 2>/dev/null
+    child=
+    sleep 5
+done
